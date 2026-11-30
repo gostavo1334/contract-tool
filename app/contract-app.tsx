@@ -16,6 +16,7 @@ import {
 } from "@/lib/shared";
 import { composeKhmerAddress } from "@/lib/khmer";
 import AddressCascadePicker from "./address-picker";
+import TerminationForm from "./termination-form";
 
 interface AuthUser {
   username: string;
@@ -1128,6 +1129,12 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
             >
               ទំព័រដើម
             </button>
+            <button
+              className={`nav-btn ${activeTab === "termination" ? "active" : ""}`}
+              onClick={() => setActiveTab("termination")}
+            >
+              បញ្ចប់កិច្ចសន្យា (Termination)
+            </button>
             {currentUser && (
               <>
                 {currentUser.role === "admin" && !currentUser.branchCode && (
@@ -1206,7 +1213,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
             <p style={{ color: "var(--muted)", maxWidth: 640, margin: "0 auto" }}>
               បង្កើតកិច្ចសន្យាភ្នាក់ងារថ្មី ឬ ស្វែងរកទិន្នន័យភ្នាក់ងារចាស់ដើម្បីបោះពុម្ភកិច្ចសន្យាឡើងវិញ ជាទម្រង់ Word (.docx) និង PDF ដោយស្វ័យប្រវត្តិ។
             </p>
-            <div className="home-actions">
+            <div className="home-actions" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
               <button className="big-flow-btn" onClick={() => openContractFlow("NEW")}>
                 <div className="kh-label">បង្កើតកិច្ចសន្យាភ្នាក់ងារថ្មី</div>
                 <div className="en-label">New Agent Contract</div>
@@ -1216,8 +1223,24 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                 <div className="kh-label">បោះពុម្ភកិច្ចសន្យាភ្នាក់ងារចាស់</div>
                 <div className="en-label">Old Agent Contract</div>
               </button>
+
+              <button className="big-flow-btn termination-flow" onClick={() => setActiveTab("termination")}>
+                <div className="kh-label">បញ្ចប់កិច្ចសន្យាភ្នាក់ងារ</div>
+                <div className="en-label">Termination Contract (4 Docs)</div>
+              </button>
             </div>
           </div>
+        )}
+
+        {/* 1.5 TERMINATION SCREEN */}
+        {activeTab === "termination" && (
+          <TerminationForm
+            branches={branches}
+            agents={agents}
+            today={today}
+            currentUser={currentUser}
+            onBack={() => setActiveTab("home")}
+          />
         )}
 
         {/* 2. CONTRACT FORM */}

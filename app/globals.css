@@ -589,6 +589,17 @@ tr:hover td {
   box-shadow: 0 8px 26px rgba(84, 9, 27, 0.35);
 }
 
+.big-flow-btn.termination-flow {
+  background: linear-gradient(135deg, #1e293b 0%, #334155 100%);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(30, 41, 59, 0.25);
+}
+
+.big-flow-btn.termination-flow:hover {
+  box-shadow: 0 8px 26px rgba(30, 41, 59, 0.35);
+}
+
 .big-flow-btn .kh-label {
   font-size: 1.15rem;
   font-weight: 700;
@@ -600,12 +611,20 @@ tr:hover td {
   color: #ffffff;
 }
 
+.big-flow-btn.termination-flow .kh-label {
+  color: #ffffff;
+}
+
 .big-flow-btn .en-label {
   font-size: 0.85rem;
   color: var(--muted);
 }
 
 .big-flow-btn.old-flow .en-label {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.big-flow-btn.termination-flow .en-label {
   color: rgba(255, 255, 255, 0.85);
 }
 

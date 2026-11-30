@@ -1,0 +1,123 @@
+import { NextRequest, NextResponse } from "next/server";
+import { supabase } from "@/lib/supabase";
+import { getSessionUser, resolveUserBranch } from "@/lib/auth";
+import { Branch } from "@/lib/shared";
+import { TerminationFormPayload } from "@/lib/termination";
+import { generateTerminationDocuments } from "@/lib/termination-engine";
+
+export async function POST(req: NextRequest) {
+  try {
+    const session = await getSessionUser();
+    const userBranch = session ? await resolveUserBranch(session) : null;
+    const body = await req.json();
+    const payload: TerminationFormPayload = body;
+
+    if (userBranch) {
+      payload.branch_code = userBranch;
+    }
+
+    const { data: branchData, error: branchErr } = await supabase
+      .from("branches")
+      .select("*")
+      .eq("code", (payload.branch_code || "PNPA").toUpperCase())
+      .maybeSingle();
+
+    const branch: Branch = (branchData as Branch) || {
+      code: payload.branch_code || "PNPA",
+      province_kh: "ភ្នំពេញ",
+      director_kh: "",
+      director_latin: "NGUYEN TRONG TUAN ANH",
+      body_name_format: "latin",
+      next_seq: 1,
+      next_contract_no: "PNPA001",
+    };
+
+    // Generate documents
+    const result = await generateTerminationDocuments(payload, branch);
+
+    const doc02Base64 = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc02Buffer.toString("base64")}`;
+    const doc03Base64 = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc03Buffer.toString("base64")}`;
+    const doc04Base64 = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc04Buffer.toString("base64")}`;
+    const doc05Base64 = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc05Buffer.toString("base64")}`;
+    const staBase64 = `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${result.staReportBuffer.toString("base64")}`;
+    const zipBase64 = `data:application/zip;base64,${result.zipBuffer.toString("base64")}`;
+
+    // Upload to Supabase Storage if bucket exists
+    try {
+      await supabase.storage.from("contracts").upload(result.doc02Filename, result.doc02Buffer, {
+        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        upsert: true,
+      });
+      await supabase.storage.from("contracts").upload(result.doc03Filename, result.doc03Buffer, {
+        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        upsert: true,
+      });
+      await supabase.storage.from("contracts").upload(result.doc04Filename, result.doc04Buffer, {
+        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        upsert: true,
+      });
+      await supabase.storage.from("contracts").upload(result.doc05Filename, result.doc05Buffer, {
+        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        upsert: true,
+      });
+      await supabase.storage.from("contracts").upload(result.zipFilename, result.zipBuffer, {
+        contentType: "application/zip",
+        upsert: true,
+      });
+    } catch (storageErr) {
+      console.warn("Storage upload warning (termination):", storageErr);
+    }
+
+    // Record termination in contracts table
+    try {
+      const contractRecordPayload = {
+        contract_no: result.normalizedPayload.agent_code,
+        contract_date: result.normalizedPayload.termination_date,
+        branch_code: branch.code,
+        agent_id: payload.agent_id || null,
+        agent_name_kh: result.normalizedPayload.agent_name,
+        agent_name_latin: result.normalizedPayload.agent_name,
+        agent_phone: result.normalizedPayload.phone,
+        agent_id_number: result.normalizedPayload.id_no,
+        template_type: "OLD", // Safe enum fallback
+        eq_printer: result.normalizedPayload.printer_issued,
+        eq_scale: result.normalizedPayload.scale_issued,
+        eq_basket: result.normalizedPayload.basket_issued,
+        eq_deposit_total: result.calc.issued_equip_total,
+        fixed_deposit: Math.round(result.calc.base_security_deposit),
+        docx_path: result.zipFilename,
+        pdf_path: "",
+        payload: {
+          is_termination: true,
+          termination_payload: result.normalizedPayload,
+          termination_calc: result.calc,
+        },
+        created_at: new Date().toISOString(),
+      };
+      await supabase.from("contracts").insert(contractRecordPayload);
+    } catch (dbErr) {
+      console.warn("Database history record warning:", dbErr);
+    }
+
+    return NextResponse.json({
+      status: "ok",
+      calc: result.calc,
+      normalizedPayload: result.normalizedPayload,
+      doc02_base64: doc02Base64,
+      doc02_filename: result.doc02Filename,
+      doc03_base64: doc03Base64,
+      doc03_filename: result.doc03Filename,
+      doc04_base64: doc04Base64,
+      doc04_filename: result.doc04Filename,
+      doc05_base64: doc05Base64,
+      doc05_filename: result.doc05Filename,
+      sta_report_base64: staBase64,
+      sta_report_filename: result.staReportFilename,
+      zip_base64: zipBase64,
+      zip_filename: result.zipFilename,
+    });
+  } catch (err: any) {
+    console.error("Termination generation error:", err);
+    return NextResponse.json({ detail: err.message }, { status: 500 });
+  }
+}
