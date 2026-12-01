@@ -1129,12 +1129,6 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
             >
               ទំព័រដើម
             </button>
-            <button
-              className={`nav-btn ${activeTab === "termination" ? "active" : ""}`}
-              onClick={() => setActiveTab("termination")}
-            >
-              បញ្ចប់កិច្ចសន្យា (Termination)
-            </button>
             {currentUser && (
               <>
                 {currentUser.role === "admin" && !currentUser.branchCode && (
@@ -1214,19 +1208,19 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
               បង្កើតកិច្ចសន្យាភ្នាក់ងារថ្មី ឬ ស្វែងរកទិន្នន័យភ្នាក់ងារចាស់ដើម្បីបោះពុម្ភកិច្ចសន្យាឡើងវិញ ជាទម្រង់ Word (.docx) និង PDF ដោយស្វ័យប្រវត្តិ។
             </p>
             <div className="home-actions" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
-              <button className="big-flow-btn" onClick={() => openContractFlow("NEW")}>
-                <div className="kh-label">បង្កើតកិច្ចសន្យាភ្នាក់ងារថ្មី</div>
-                <div className="en-label">New Agent Contract</div>
+              <button type="button" className="big-flow-btn" onClick={() => openContractFlow("NEW")}>
+                <span className="kh-label">បង្កើតកិច្ចសន្យាភ្នាក់ងារថ្មី</span>
+                <span className="en-label">New Agent Contract</span>
               </button>
 
-              <button className="big-flow-btn old-flow" onClick={() => openContractFlow("OLD")}>
-                <div className="kh-label">បោះពុម្ភកិច្ចសន្យាភ្នាក់ងារចាស់</div>
-                <div className="en-label">Old Agent Contract</div>
+              <button type="button" className="big-flow-btn old-flow" onClick={() => openContractFlow("OLD")}>
+                <span className="kh-label">បោះពុម្ភកិច្ចសន្យាភ្នាក់ងារចាស់</span>
+                <span className="en-label">Old Agent Contract</span>
               </button>
 
-              <button className="big-flow-btn termination-flow" onClick={() => setActiveTab("termination")}>
-                <div className="kh-label">បញ្ចប់កិច្ចសន្យាភ្នាក់ងារ</div>
-                <div className="en-label">Termination Contract (4 Docs)</div>
+              <button type="button" className="big-flow-btn termination-flow" onClick={() => setActiveTab("termination")}>
+                <span className="kh-label">បញ្ចប់កិច្ចសន្យាភ្នាក់ងារ</span>
+                <span className="en-label">Termination Contract (4 Docs)</span>
               </button>
             </div>
           </div>
@@ -1237,6 +1231,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
           <TerminationForm
             branches={branches}
             agents={agents}
+            contracts={recentContracts}
             today={today}
             currentUser={currentUser}
             onBack={() => setActiveTab("home")}

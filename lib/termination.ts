@@ -15,6 +15,18 @@ export const TERMINATION_EQUIP_PRICES = {
   basket: 35.0,
 } as const;
 
+export const TERMINATION_REASONS = [
+  "Insufficient capital or funds",
+  "Agent voluntarily resigns",
+  "Low sales performance",
+  "Relocating or changing business",
+  "Personal or family reasons",
+  "Delayed or unpaid deposit",
+  "Breach of contract terms",
+  "Mutual agreement",
+  "Other (specify)",
+] as const;
+
 export type TerminationSigner = "BRANCH_DIRECTOR" | "VGD";
 
 export type ToolCondition = "NEW" | "OLD" | "BROKEN" | "LOST" | "NOT_RETURNED";
@@ -29,12 +41,22 @@ export interface TerminationToolItem {
   returned: boolean;
 }
 
+export interface TerminationPhotoItem {
+  dataUrl: string;
+  width: number;
+  height: number;
+  name?: string;
+}
+
 export interface TerminationFormPayload {
   agent_id?: number | null;
   agent_code: string;
   branch_code: string;
   termination_date: string; // DD/MM/YYYY or YYYY-MM-DD
   contract_date: string; // DD/MM/YYYY or YYYY-MM-DD
+  handover_date?: string; // DD/MM/YYYY for Doc 03 Tool Handover
+  termination_reason?: string;
+  id_card_photos?: TerminationPhotoItem[];
   signer: TerminationSigner;
   vgd_name?: string;
   vgd_title?: string;

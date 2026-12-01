@@ -3,11 +3,14 @@ import path from "path";
 import PizZip from "pizzip";
 import Docxtemplater from "docxtemplater";
 import ExcelJS from "exceljs";
-import { Branch } from "./shared";
+import { jsPDF } from "jspdf";
+import { Branch, KHMER_TO_ENGLISH_PROVINCE } from "./shared";
 import {
   TerminationFormPayload,
   TerminationCalculationResult,
+  TerminationPhotoItem,
   calculateTerminationFinancials,
+  money_words,
   normalizeAgentCode,
   normalizeAgentName,
   normalizePhone,
@@ -30,6 +33,8 @@ export interface RenderedTerminationDocs {
   doc05Filename: string;
   staReportBuffer: Buffer;
   staReportFilename: string;
+  idCardPdfBuffer?: Buffer;
+  idCardPdfFilename?: string;
   zipBuffer: Buffer;
   zipFilename: string;
   contexts: {
@@ -38,6 +43,38 @@ export interface RenderedTerminationDocs {
     doc04: Record<string, any>;
     doc05: Record<string, any>;
   };
+}
+
+/**
+ * Generates an A4 PDF containing the uploaded ID Card photo(s), one photo per page.
+ */
+export function generateIdCardPdf(photos: TerminationPhotoItem[]): Buffer {
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pageW = 210;
+  const pageH = 297;
+  const margin = 10;
+  const maxW = pageW - margin * 2;
+  const maxH = pageH - margin * 2;
+
+  photos.forEach((photo, idx) => {
+    if (idx > 0) doc.addPage("a4", "portrait");
+
+    const dataUrl = photo.dataUrl || "";
+    const isPng = dataUrl.startsWith("data:image/png");
+    const format = isPng ? "PNG" : "JPEG";
+
+    const origW = photo.width && photo.width > 0 ? photo.width : 1000;
+    const origH = photo.height && photo.height > 0 ? photo.height : 1400;
+    const ratio = Math.min(maxW / origW, maxH / origH);
+    const drawW = origW * ratio;
+    const drawH = origH * ratio;
+    const x = (pageW - drawW) / 2;
+    const y = (pageH - drawH) / 2;
+
+    doc.addImage(dataUrl, format, x, y, drawW, drawH);
+  });
+
+  return Buffer.from(doc.output("arraybuffer"));
 }
 
 function getTemplatePath(filename: string): string {
@@ -92,7 +129,8 @@ export async function generateStaReport(
 
   sheet.mergeCells("A2:G2");
   const subCell = sheet.getCell("A2");
-  subCell.value = `Audit Reference: STA-${payload.agent_code} | Date: ${payload.termination_date} | Branch: ${branch.province_kh || branch.code}`;
+  const reasonSuffix = payload.termination_reason ? ` | Reason: ${payload.termination_reason}` : "";
+  subCell.value = `Audit Reference: STA-${payload.agent_code} | Date: ${payload.termination_date} | Branch: ${branch.province_kh || branch.code}${reasonSuffix}`;
   subCell.font = { name: "Arial", size: 10, italic: true };
   subCell.alignment = { horizontal: "center", vertical: "middle" };
   sheet.getRow(2).height = 20;
@@ -270,8 +308,12 @@ export async function generateTerminationDocuments(
   // 3. Resolve Signers (Section 2 Signer Hierarchy Logic)
   // Document 02 is strictly signed by the Branch Director.
   const branchDirectorName = (branch.director_latin || branch.director_kh || "Branch Director").trim();
-  const branchProvince = branch.province_kh || branch.code;
-  const partyARep02 = `Mr. ${branchDirectorName}, Branch Director of ${branchProvince}`;
+  const branchProvinceEn =
+    KHMER_TO_ENGLISH_PROVINCE[(branch.province_kh || "").trim()] ||
+    branch.province_kh ||
+    branch.code;
+  const branchUpper = branchProvinceEn.toUpperCase();
+  const partyARep02 = `Mr. ${branchDirectorName}, Branch Director of ${branchProvinceEn}`;
 
   // Documents 03, 04, 05 follow case parameter signer: either VGD or Branch Director
   const isVgd = payload.signer === "VGD";
@@ -280,17 +322,22 @@ export async function generateTerminationDocuments(
     : branchDirectorName;
   const signerTitle = isVgd
     ? (payload.vgd_title || "Vice General Director").trim()
-    : `Branch Director of ${branchProvince}`;
+    : `Branch Director of ${branchProvinceEn}`;
+  const signerShortTitle = isVgd
+    ? (payload.vgd_title || "Vice General Director").trim()
+    : "Branch Director";
   const partyARepOther = `Mr. ${signerName}, ${signerTitle}`;
 
   const agentTitle = payload.agent_title || "Mr.";
-  const agentFullTitleName = `${agentTitle} ${agentName}`;
+  const handoverDate = (payload.handover_date || payload.termination_date || "").trim();
+  const terminationReasonText = (payload.termination_reason || "Agent voluntarily resigns").trim();
 
   // 4. Build Document 02 Context (Termination Agreement)
   const ctx02 = {
     agent_code: agentCode,
     termination_date: payload.termination_date,
     contract_date: payload.contract_date,
+    termination_reason: terminationReasonText,
     party_a_rep: partyARep02, // strictly Branch Director
     director_name: branchDirectorName,
     agent_title: agentTitle,
@@ -300,6 +347,9 @@ export async function generateTerminationDocuments(
     phone: phone,
     reg_address: regAddress,
     home_address: homeAddress,
+    bank_name: payload.bank_name || "eMoney",
+    account_name: payload.account_name || agentName,
+    account_no: payload.account_no,
   };
 
   // 5. Build Document 03 Context (Tool Withdraw)
@@ -314,48 +364,83 @@ export async function generateTerminationDocuments(
     }
   };
 
+  const formatStatusBox = (issued: boolean, cond: string) => {
+    if (!issued) return "☐ Good   ☐ Not good";
+    const isGood = cond === "NEW" || cond === "OLD";
+    return isGood ? "☑ Good   ☐ Not good" : "☐ Good   ☑ Not good";
+  };
+
+  const formatWithdrawQty = (issued: boolean, cond: string) => {
+    if (!issued) return "0";
+    if (cond === "LOST" || cond === "NOT_RETURNED") return "0";
+    return "1";
+  };
+
   const ctx03 = {
+    branch_upper: branchUpper,
+    branch_name: branchProvinceEn,
     agent_code: agentCode,
     agent_name: agentName,
+    id_no: payload.id_no,
+    id_date: payload.id_date,
     termination_date: payload.termination_date,
+    handover_date: handoverDate,
     reg_address: regAddress,
     party_a_rep: partyARepOther,
     signer_name: signerName,
-    signer_title: signerTitle,
+    signer_title: signerShortTitle,
+    termination_reason: terminationReasonText,
     printer_issued_label: payload.printer_issued ? "Issued" : "Not Issued",
     printer_cond_label: payload.printer_issued ? formatToolCondition(payload.printer_condition) : "N/A",
     printer_ded_label: payload.printer_deduction.toFixed(2),
+    printer_handover_qty: payload.printer_issued ? "1" : "0",
+    printer_withdraw_qty: formatWithdrawQty(payload.printer_issued, payload.printer_condition),
+    printer_status_box: formatStatusBox(payload.printer_issued, payload.printer_condition),
     scale_issued_label: payload.scale_issued ? "Issued" : "Not Issued",
     scale_cond_label: payload.scale_issued ? formatToolCondition(payload.scale_condition) : "N/A",
     scale_ded_label: payload.scale_deduction.toFixed(2),
+    scale_handover_qty: payload.scale_issued ? "1" : "0",
+    scale_withdraw_qty: formatWithdrawQty(payload.scale_issued, payload.scale_condition),
+    scale_status_box: formatStatusBox(payload.scale_issued, payload.scale_condition),
     basket_issued_label: payload.basket_issued ? "Issued" : "Not Issued",
     basket_cond_label: payload.basket_issued ? formatToolCondition(payload.basket_condition) : "N/A",
     basket_ded_label: payload.basket_deduction.toFixed(2),
+    basket_handover_qty: payload.basket_issued ? "1" : "0",
+    basket_withdraw_qty: formatWithdrawQty(payload.basket_issued, payload.basket_condition),
+    basket_status_box: formatStatusBox(payload.basket_issued, payload.basket_condition),
     ded_tool: calc.ded_tool.toFixed(2),
   };
 
   // 6. Build Document 04 Context (Internal Assessment)
+  const internalDeptTotal = Number(
+    (calc.ded_ar + calc.ass_inventory + calc.ass_damaged + calc.ass_penalty).toFixed(2)
+  );
+  const internalDeptWords = money_words(internalDeptTotal);
+
   const ctx04 = {
+    branch_upper: branchUpper,
     agent_code: agentCode,
     agent_name: agentName,
-    branch_name: branchProvince,
+    branch_name: branchProvinceEn,
+    reg_address: regAddress,
     termination_date: payload.termination_date,
     signer_name: signerName,
     signer_title: signerTitle,
+    signer_title_upper: signerShortTitle.toUpperCase(),
     ded_tool: calc.ded_tool.toFixed(2),
     ass_tool: calc.ded_tool.toFixed(2),
     ass_ar: calc.ded_ar.toFixed(2),
     ass_inventory: calc.ass_inventory.toFixed(2),
     ass_damaged: calc.ass_damaged.toFixed(2),
     ass_penalty: calc.ass_penalty.toFixed(2),
-    ass_total: calc.ass_total.toFixed(2),
-    ass_total_words: calc.ass_total_words,
+    ass_total: internalDeptTotal.toFixed(2),
+    ass_total_words: internalDeptWords,
   };
 
   // 7. Build Document 05 Context (Final Deposit Settlement)
   const ctx05 = {
-    branch_upper: (branch.code || "").toUpperCase(),
-    branch_name: branchProvince,
+    branch_upper: branchUpper,
+    branch_name: branchProvinceEn,
     doc_date: payload.termination_date,
     party_a_rep: partyARepOther,
     agent_title: agentTitle,
@@ -388,7 +473,7 @@ export async function generateTerminationDocuments(
   const doc04Buffer = renderSingleDocx("04_internal_assessment.docx", ctx04);
   const doc05Buffer = renderSingleDocx("05_final_settlement.docx", ctx05);
 
-  const cleanSlug = agentName.replace(/[^A-Za-z0-9]+/g, "_");
+  const cleanSlug = (agentName || "Agent").replace(/[^A-Za-z0-9]+/g, "_");
   const doc02Filename = `02_termination_agreement_${agentCode}_${cleanSlug}.docx`;
   const doc03Filename = `03_tool_withdraw_${agentCode}_${cleanSlug}.docx`;
   const doc04Filename = `04_internal_assessment_${agentCode}_${cleanSlug}.docx`;
@@ -398,8 +483,19 @@ export async function generateTerminationDocuments(
   const staReportBuffer = await generateStaReport(payload, calc, branch);
   const staReportFilename = `STA_Termination_Summary_${agentCode}_${cleanSlug}.xlsx`;
 
-  // 10. Bundle all 5 files into a ZIP
+  // 9.5 Generate ID Card PDF if photo(s) uploaded
+  let idCardPdfBuffer: Buffer | undefined;
+  let idCardPdfFilename: string | undefined;
+  if (Array.isArray(payload.id_card_photos) && payload.id_card_photos.length > 0) {
+    idCardPdfBuffer = generateIdCardPdf(payload.id_card_photos);
+    idCardPdfFilename = `01_id_card_${agentCode}_${cleanSlug}.pdf`;
+  }
+
+  // 10. Bundle all files into a ZIP
   const zip = new PizZip();
+  if (idCardPdfBuffer && idCardPdfFilename) {
+    zip.file(idCardPdfFilename, idCardPdfBuffer);
+  }
   zip.file(doc02Filename, doc02Buffer);
   zip.file(doc03Filename, doc03Buffer);
   zip.file(doc04Filename, doc04Buffer);
@@ -422,6 +518,8 @@ export async function generateTerminationDocuments(
     doc05Filename,
     staReportBuffer,
     staReportFilename,
+    idCardPdfBuffer,
+    idCardPdfFilename,
     zipBuffer,
     zipFilename,
     contexts: {

@@ -40,6 +40,9 @@ export async function POST(req: NextRequest) {
     const doc04Base64 = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc04Buffer.toString("base64")}`;
     const doc05Base64 = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc05Buffer.toString("base64")}`;
     const staBase64 = `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${result.staReportBuffer.toString("base64")}`;
+    const idCardPdfBase64 = result.idCardPdfBuffer
+      ? `data:application/pdf;base64,${result.idCardPdfBuffer.toString("base64")}`
+      : null;
     const zipBase64 = `data:application/zip;base64,${result.zipBuffer.toString("base64")}`;
 
     // Upload to Supabase Storage if bucket exists
@@ -60,6 +63,12 @@ export async function POST(req: NextRequest) {
         contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         upsert: true,
       });
+      if (result.idCardPdfBuffer && result.idCardPdfFilename) {
+        await supabase.storage.from("contracts").upload(result.idCardPdfFilename, result.idCardPdfBuffer, {
+          contentType: "application/pdf",
+          upsert: true,
+        });
+      }
       await supabase.storage.from("contracts").upload(result.zipFilename, result.zipBuffer, {
         contentType: "application/zip",
         upsert: true,
@@ -70,6 +79,7 @@ export async function POST(req: NextRequest) {
 
     // Record termination in contracts table
     try {
+      const { id_card_photos: _omitPhotos, ...payloadForDb } = result.normalizedPayload;
       const contractRecordPayload = {
         contract_no: result.normalizedPayload.agent_code,
         contract_date: result.normalizedPayload.termination_date,
@@ -86,10 +96,10 @@ export async function POST(req: NextRequest) {
         eq_deposit_total: result.calc.issued_equip_total,
         fixed_deposit: Math.round(result.calc.base_security_deposit),
         docx_path: result.zipFilename,
-        pdf_path: "",
+        pdf_path: result.idCardPdfFilename || "",
         payload: {
           is_termination: true,
-          termination_payload: result.normalizedPayload,
+          termination_payload: payloadForDb,
           termination_calc: result.calc,
         },
         created_at: new Date().toISOString(),
@@ -102,7 +112,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       status: "ok",
       calc: result.calc,
-      normalizedPayload: result.normalizedPayload,
+      normalizedPayload: {
+        ...result.normalizedPayload,
+        id_card_photos: undefined,
+      },
       doc02_base64: doc02Base64,
       doc02_filename: result.doc02Filename,
       doc03_base64: doc03Base64,
@@ -113,6 +126,8 @@ export async function POST(req: NextRequest) {
       doc05_filename: result.doc05Filename,
       sta_report_base64: staBase64,
       sta_report_filename: result.staReportFilename,
+      id_card_pdf_base64: idCardPdfBase64,
+      id_card_pdf_filename: result.idCardPdfFilename || null,
       zip_base64: zipBase64,
       zip_filename: result.zipFilename,
     });
