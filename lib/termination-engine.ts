@@ -5,6 +5,7 @@ import Docxtemplater from "docxtemplater";
 import ExcelJS from "exceljs";
 import { jsPDF } from "jspdf";
 import { Branch, KHMER_TO_ENGLISH_PROVINCE } from "./shared";
+import { toLatinAddress } from "./gazetteer";
 import {
   TerminationFormPayload,
   TerminationCalculationResult,
@@ -286,12 +287,20 @@ export async function generateTerminationDocuments(
   rawPayload: TerminationFormPayload,
   branch: Branch
 ): Promise<RenderedTerminationDocs> {
-  // 1. Normalize fields according to Section 5
+  // 1. Normalize fields according to Section 5 (always Latin for Party B addresses)
   const agentCode = normalizeAgentCode(rawPayload.agent_code);
   const agentName = normalizeAgentName(rawPayload.agent_name);
   const phone = normalizePhone(rawPayload.phone);
-  const regAddress = normalizeAddress(rawPayload.reg_address, branch.code, branch.province_kh);
-  const homeAddress = normalizeAddress(rawPayload.home_address, branch.code, branch.province_kh);
+  const normalizeToLatinAddr = (raw: string) => {
+    const trimmed = (raw || "").trim();
+    if (!trimmed) return "";
+    if (/[\u1780-\u17FF]/.test(trimmed)) {
+      return toLatinAddress({ address_full: trimmed, province: branch.province_kh });
+    }
+    return normalizeAddress(trimmed, branch.code, branch.province_kh);
+  };
+  const regAddress = normalizeToLatinAddr(rawPayload.reg_address);
+  const homeAddress = normalizeToLatinAddr(rawPayload.home_address);
 
   const payload: TerminationFormPayload = {
     ...rawPayload,

@@ -1787,14 +1787,6 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                   <div className="btn-row" style={{ marginTop: 0 }}>
                     <button
                       type="button"
-                      className="btn btn-pdf"
-                      disabled={generateLoading}
-                      onClick={() => handleGenerate("pdf")}
-                    >
-                      បោះពុម្ភជា PDF
-                    </button>
-                    <button
-                      type="button"
                       className="btn btn-preview"
                       disabled={previewLoading}
                       onClick={handlePreview}

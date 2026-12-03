@@ -1,5 +1,5 @@
 import gazetteerDataRaw from "./gazetteer.json";
-import { toLatinDigits } from "./khmer";
+import { toLatinDigits, transliterateKhmerToLatin } from "./khmer";
 
 export interface VillageItem {
   val: string;
@@ -241,4 +241,34 @@ export function composeEnglishAddress(input: AddressInput): string {
     return address_full;
   }
   return out.join(", ");
+}
+
+/**
+ * Converts a Khmer or structured Cambodian address into clean Latin/English text.
+ * Uses the official gazetteer first, then transliterates any remaining Khmer script/digits.
+ */
+export function toLatinAddress(input: AddressInput): string {
+  const raw = (input.address_full || "").trim();
+  const hasKhmer = (s: string) => /[\u1780-\u17FF]/.test(s);
+
+  let result = raw;
+  if (
+    hasKhmer(raw) ||
+    input.province ||
+    input.district ||
+    input.commune ||
+    input.village ||
+    input.house_no ||
+    input.street
+  ) {
+    const composed = composeEnglishAddress(input);
+    if (composed) result = composed;
+  }
+
+  if (hasKhmer(result)) {
+    result = toLatinDigits(result).replace(/[\u1780-\u17FF]+/g, (seg) =>
+      transliterateKhmerToLatin(seg)
+    );
+  }
+  return result.replace(/\s+/g, " ").trim();
 }

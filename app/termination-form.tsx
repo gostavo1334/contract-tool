@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import { Branch, Agent, ContractRecord } from "@/lib/shared";
+import { toLatinAddress } from "@/lib/gazetteer";
 import {
   TERMINATION_REASONS,
   TerminationFormPayload,
@@ -206,7 +207,15 @@ export default function TerminationForm({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [generatedResult, setGeneratedResult] = useState<any | null>(null);
 
+  const hasValidAgent = selectedAgentId !== null;
+
   const goToStep = (target: WizardStep) => {
+    if (target > 1 && !hasValidAgent) {
+      setErrorMsg(
+        "សូមស្វែងរក និងជ្រើសរើសកូដភ្នាក់ងារដែលមានក្នុងប្រព័ន្ធជាមុនសិន (Please search and select a valid Agent Code before continuing)."
+      );
+      return;
+    }
     setErrorMsg(null);
     setStep(target);
     if (typeof window !== "undefined") {
@@ -269,8 +278,19 @@ export default function TerminationForm({
     setPhone(normalizePhone(ag.phone || ""));
     const bCode = ag.branch_code || branchCode;
     setBranchCode(bCode);
-    setRegAddress(normalizeAddress(ag.address_full || "", bCode, ag.province));
-    setHomeAddress(normalizeAddress(ag.address_full || "", bCode, ag.province));
+    const latinAddr = toLatinAddress({
+      house_no: ag.house_no,
+      street: ag.street,
+      village: ag.village,
+      commune: ag.commune,
+      district: ag.district,
+      province: ag.province,
+      address_full: ag.address_full,
+    });
+    const formattedAddr =
+      latinAddr || normalizeAddress(ag.address_full || "", bCode, ag.province);
+    setRegAddress(formattedAddr);
+    setHomeAddress(formattedAddr);
     setBankName(ag.bank_name || "eMoney");
     setAccountName(ag.bank_account_name || ag.name_latin || "");
     setAccountNo(ag.bank_account_no || "");
@@ -497,12 +517,15 @@ export default function TerminationForm({
         {STEPS.map((s) => {
           const isActive = step === s.id;
           const isCompleted = step > s.id;
+          const isLocked = s.id > 1 && !hasValidAgent;
           return (
             <button
               key={s.id}
               type="button"
               className={`term-step-btn${isActive ? " active" : ""}${isCompleted ? " completed" : ""}`}
               onClick={() => goToStep(s.id)}
+              disabled={isLocked}
+              style={isLocked ? { opacity: 0.45, cursor: "not-allowed" } : undefined}
               aria-current={isActive ? "step" : undefined}
             >
               <span className="term-step-bar" />
@@ -554,6 +577,8 @@ export default function TerminationForm({
                     const val = e.target.value;
                     setSearchQuery(val);
                     setAgentCode(val);
+                    setSelectedAgentId(null);
+                    setErrorMsg(null);
                     setIsSearching(true);
                   }}
                   onFocus={() => setIsSearching(true)}
@@ -561,6 +586,18 @@ export default function TerminationForm({
                     setTimeout(() => setIsSearching(false), 180);
                   }}
                 />
+                {!hasValidAgent && searchQuery.trim().length > 0 && filteredAgents.length === 0 && (
+                  <div
+                    style={{
+                      marginTop: 6,
+                      fontSize: "0.8rem",
+                      color: "#dc2626",
+                      fontWeight: 500,
+                    }}
+                  >
+                    រកមិនឃើញកូដភ្នាក់ងារ &ldquo;{searchQuery.trim()}&rdquo; ក្នុងប្រព័ន្ធទេ — មិនអាចបន្តទៅជំហានបន្ទាប់បានទេ (Agent code not found)
+                  </div>
+                )}
                 {isSearching && filteredAgents.length > 0 && (
                   <div
                     style={{
@@ -930,30 +967,34 @@ export default function TerminationForm({
             </div>
 
             <div className="form-group" style={{ marginBottom: 14 }}>
-              <label>អាសយដ្ឋានទីតាំងភ្នាក់ងារ (Registered Operational Address)</label>
+              <label>អាសយដ្ឋានទីតាំងភ្នាក់ងារ (Registered Operational Address — Latin)</label>
               <input
                 type="text"
-                placeholder="Dangkao, Prey Sa, Mphey Buon"
+                placeholder="Popeal Khae Village, Dei Edth Commune, Kien Svay District, Kandal Province"
                 value={regAddress}
                 onChange={(e) => setRegAddress(e.target.value)}
                 onBlur={() =>
                   setRegAddress(
-                    normalizeAddress(regAddress, branchCode, currentBranch.province_kh)
+                    /[\u1780-\u17FF]/.test(regAddress)
+                      ? toLatinAddress({ address_full: regAddress, province: currentBranch.province_kh })
+                      : normalizeAddress(regAddress, branchCode, currentBranch.province_kh)
                   )
                 }
               />
             </div>
 
             <div className="form-group" style={{ marginBottom: 20 }}>
-              <label>អាសយដ្ឋានផ្ទះផ្ទាល់ខ្លួន (Permanent Residence Address)</label>
+              <label>អាសយដ្ឋានផ្ទះផ្ទាល់ខ្លួន (Permanent Residence Address — Latin)</label>
               <input
                 type="text"
-                placeholder="Bavel, Bavel, Bavel (Battambang)"
+                placeholder="Popeal Khae Village, Dei Edth Commune, Kien Svay District, Kandal Province"
                 value={homeAddress}
                 onChange={(e) => setHomeAddress(e.target.value)}
                 onBlur={() =>
                   setHomeAddress(
-                    normalizeAddress(homeAddress, branchCode, currentBranch.province_kh)
+                    /[\u1780-\u17FF]/.test(homeAddress)
+                      ? toLatinAddress({ address_full: homeAddress, province: currentBranch.province_kh })
+                      : normalizeAddress(homeAddress, branchCode, currentBranch.province_kh)
                   )
                 }
               />
@@ -1938,6 +1979,12 @@ export default function TerminationForm({
             <button
               type="button"
               className="btn btn-primary"
+              disabled={step === 1 && !hasValidAgent}
+              style={
+                step === 1 && !hasValidAgent
+                  ? { opacity: 0.5, cursor: "not-allowed" }
+                  : undefined
+              }
               onClick={() => goToStep((step + 1) as WizardStep)}
             >
               Next
