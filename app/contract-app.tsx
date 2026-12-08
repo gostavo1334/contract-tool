@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   Branch,
   Agent,
@@ -155,6 +155,20 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
   const [agBankNo, setAgBankNo] = useState<string>("");
   const [agAddr, setAgAddr] = useState<string>("");
   const [dbAgentSearch, setDbAgentSearch] = useState<string>("");
+  const [dbAgentVisibleCount, setDbAgentVisibleCount] = useState<number>(100);
+  const [searchedAgentVisibleCount, setSearchedAgentVisibleCount] = useState<number>(100);
+
+  const filteredDbAgents = useMemo(() => {
+    const q = dbAgentSearch.trim().toLowerCase();
+    if (!q) return agents;
+    return agents.filter(
+      (ag) =>
+        (ag.name_kh || "").toLowerCase().includes(q) ||
+        (ag.name_latin || "").toLowerCase().includes(q) ||
+        (ag.agent_code || "").toLowerCase().includes(q) ||
+        (ag.phone || "").toLowerCase().includes(q)
+    );
+  }, [agents, dbAgentSearch]);
 
   // Preview panel & generated files
   const [previewData, setPreviewData] = useState<any>(null);
@@ -806,6 +820,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
   // Live filter for old agents search
   const handleLiveSearch = (q: string) => {
     setAgentSearchQuery(q);
+    setSearchedAgentVisibleCount(100);
     const low = q.toLowerCase();
     const filtered = agents.filter(
       (ag) =>
@@ -1257,9 +1272,20 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                     onChange={(e) => handleLiveSearch(e.target.value)}
                   />
                 </div>
-                <div style={{ maxHeight: 220, overflowY: "auto", overflowX: "auto", WebkitOverflowScrolling: "touch", border: "1px solid #e2e8f0", borderRadius: 8 }}>
+                <div
+                  style={{ maxHeight: 220, overflowY: "auto", overflowX: "auto", WebkitOverflowScrolling: "touch", border: "1px solid #e2e8f0", borderRadius: 8 }}
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    if (
+                      searchedAgentVisibleCount < searchedAgents.length &&
+                      el.scrollTop + el.clientHeight >= el.scrollHeight - 120
+                    ) {
+                      setSearchedAgentVisibleCount((c) => Math.min(c + 100, searchedAgents.length));
+                    }
+                  }}
+                >
                   <table>
-                    <thead>
+                    <thead style={{ position: "sticky", top: 0, zIndex: 1, background: "#f8fafc" }}>
                       <tr>
                         <th>កូដភ្នាក់ងារ</th>
                         <th>ឈ្មោះខ្មែរ</th>
@@ -1278,38 +1304,47 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                           </td>
                         </tr>
                       ) : (
-                        searchedAgents.map((ag) => (
-                          <tr key={ag.id}>
-                            <td>
-                              <span className="badge badge-old">{ag.agent_code || "-"}</span>
-                            </td>
-                            <td>
-                              <strong>{ag.name_kh}</strong>
-                            </td>
-                            <td>{ag.name_latin}</td>
-                            <td>{ag.id_number}</td>
-                            <td>{ag.phone}</td>
-                            <td>{ag.address_full}</td>
-                            <td className="nowrap">
-                              <div style={{ display: "flex", gap: 6 }}>
-                                <button
-                                  className="btn btn-docx btn-sm"
-                                  onClick={() => fillFormFromAgent(ag, true)}
-                                >
-                                  ជ្រើសរើស
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  style={{ color: "#ef4444", borderColor: "#fca5a5" }}
-                                  onClick={() => handleDeleteAgent(ag)}
-                                >
-                                  លុប
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))
+                        <>
+                          {searchedAgents.slice(0, searchedAgentVisibleCount).map((ag) => (
+                            <tr key={ag.id}>
+                              <td>
+                                <span className="badge badge-old">{ag.agent_code || "-"}</span>
+                              </td>
+                              <td>
+                                <strong>{ag.name_kh}</strong>
+                              </td>
+                              <td>{ag.name_latin}</td>
+                              <td>{ag.id_number}</td>
+                              <td>{ag.phone}</td>
+                              <td>{ag.address_full}</td>
+                              <td className="nowrap">
+                                <div style={{ display: "flex", gap: 6 }}>
+                                  <button
+                                    className="btn btn-docx btn-sm"
+                                    onClick={() => fillFormFromAgent(ag, true)}
+                                  >
+                                    ជ្រើសរើស
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    style={{ color: "#ef4444", borderColor: "#fca5a5" }}
+                                    onClick={() => handleDeleteAgent(ag)}
+                                  >
+                                    លុប
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                          {searchedAgentVisibleCount < searchedAgents.length && (
+                            <tr>
+                              <td colSpan={7} style={{ textAlign: "center", color: "var(--muted)", padding: "10px" }}>
+                                អូសចុះក្រោមដើម្បីមើលបន្ថែម ({searchedAgentVisibleCount} / {searchedAgents.length})
+                              </td>
+                            </tr>
+                          )}
+                        </>
                       )}
                     </tbody>
                   </table>
@@ -2261,15 +2296,33 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                     type="text"
                     value={dbAgentSearch}
                     placeholder="ស្វែងរកតាម កូដភ្នាក់ងារ, ឈ្មោះខ្មែរ, ឈ្មោះឡាតាំង, លេខទូរស័ព្ទ..."
-                    onChange={(e) => setDbAgentSearch(e.target.value)}
+                    onChange={(e) => {
+                      setDbAgentSearch(e.target.value);
+                      setDbAgentVisibleCount(100);
+                    }}
                   />
                 </div>
-                <span className="badge badge-new">សរុប៖ {agents.length} នាក់</span>
+                <span className="badge badge-new">
+                  បង្ហាញ៖ {Math.min(dbAgentVisibleCount, filteredDbAgents.length)} / {filteredDbAgents.length} នាក់
+                  {dbAgentSearch.trim() ? ` (សរុប ${agents.length})` : ""}
+                </span>
               </div>
 
-              <div className="table-wrap">
+              <div
+                className="table-wrap"
+                style={{ maxHeight: "68vh", overflowY: "auto" }}
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  if (
+                    dbAgentVisibleCount < filteredDbAgents.length &&
+                    el.scrollTop + el.clientHeight >= el.scrollHeight - 200
+                  ) {
+                    setDbAgentVisibleCount((c) => Math.min(c + 100, filteredDbAgents.length));
+                  }
+                }}
+              >
                 <table>
-                  <thead>
+                  <thead style={{ position: "sticky", top: 0, zIndex: 1, background: "#f8fafc" }}>
                     <tr>
                       <th>ID</th>
                       <th>សាខា</th>
@@ -2284,16 +2337,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                     </tr>
                   </thead>
                   <tbody>
-                    {agents
-                      .filter(
-                        (ag) =>
-                          !dbAgentSearch ||
-                          (ag.name_kh || "").toLowerCase().includes(dbAgentSearch.toLowerCase()) ||
-                          (ag.name_latin || "").toLowerCase().includes(dbAgentSearch.toLowerCase()) ||
-                          (ag.agent_code || "").toLowerCase().includes(dbAgentSearch.toLowerCase()) ||
-                          (ag.phone || "").includes(dbAgentSearch)
-                      )
-                      .map((ag) => (
+                    {filteredDbAgents.slice(0, dbAgentVisibleCount).map((ag) => (
                         <tr key={ag.id}>
                           <td className="nowrap" style={{ color: "var(--muted)" }}>{ag.id}</td>
                           <td className="nowrap">
@@ -2356,6 +2400,13 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                           </td>
                         </tr>
                       ))}
+                    {dbAgentVisibleCount < filteredDbAgents.length && (
+                      <tr>
+                        <td colSpan={10} style={{ textAlign: "center", color: "var(--muted)", padding: "14px" }}>
+                          អូសចុះក្រោមដើម្បីមើលបន្ថែម ({dbAgentVisibleCount} / {filteredDbAgents.length} នាក់)
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>

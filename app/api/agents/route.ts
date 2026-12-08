@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { toLatinDigits } from "@/lib/khmer";
 import { getSessionUser, resolveUserBranch } from "@/lib/auth";
+import { fetchAllAgents } from "@/lib/server-data";
 
 export async function GET(req: NextRequest) {
   const session = await getSessionUser();
@@ -10,28 +11,15 @@ export async function GET(req: NextRequest) {
   }
 
   const userBranch = await resolveUserBranch(session);
-
   const { searchParams } = new URL(req.url);
   const q = (searchParams.get("q") || "").trim();
-  const qNorm = toLatinDigits(q);
 
-  let query = supabase.from("agents").select("*").order("id", { ascending: false });
-
-  if (userBranch) {
-    query = query.or(`branch_code.eq.${userBranch},agent_code.ilike.${userBranch}%`);
+  try {
+    const data = await fetchAllAgents(userBranch, q);
+    return NextResponse.json(data);
+  } catch (err: any) {
+    return NextResponse.json({ detail: err.message }, { status: 400 });
   }
-
-  if (q) {
-    query = query.or(
-      `agent_code.ilike.%${q}%,name_kh.ilike.%${q}%,name_latin.ilike.%${q}%,phone.ilike.%${q}%,phone_norm.ilike.%${qNorm}%,id_number.ilike.%${q}%,id_number_norm.ilike.%${qNorm}%`
-    );
-  }
-
-  const { data, error } = await query.limit(200);
-  if (error) {
-    return NextResponse.json({ detail: error.message }, { status: 400 });
-  }
-  return NextResponse.json(data || []);
 }
 
 export async function POST(req: NextRequest) {
@@ -107,8 +95,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const allAgents = await supabase.from("agents").select("*").order("id", { ascending: false }).limit(100);
-    return NextResponse.json({ agent: resultData, agents: allAgents.data || [] });
+    const allAgents = await fetchAllAgents(userBranch);
+    return NextResponse.json({ agent: resultData, agents: allAgents });
   } catch (err: any) {
     return NextResponse.json({ detail: err.message }, { status: 400 });
   }

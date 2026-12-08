@@ -4,6 +4,7 @@ import Papa from "papaparse";
 import ExcelJS from "exceljs";
 import { toLatinDigits } from "@/lib/khmer";
 import { getSessionUser, resolveUserBranch } from "@/lib/auth";
+import { fetchAllAgents } from "@/lib/server-data";
 
 export async function POST(req: NextRequest) {
   const session = await getSessionUser();
@@ -135,12 +136,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    let agentQuery = supabase.from("agents").select("*").order("id", { ascending: false });
-    if (userBranch) {
-      agentQuery = agentQuery.or(`branch_code.eq.${userBranch},agent_code.ilike.${userBranch}%`);
-    }
-    const { data: allAgents } = await agentQuery.limit(100);
-    return NextResponse.json({ imported: importedCount, agents: allAgents || [] });
+    const allAgents = await fetchAllAgents(userBranch);
+    return NextResponse.json({ imported: importedCount, agents: allAgents });
   } catch (err: any) {
     return NextResponse.json({ detail: err.message }, { status: 500 });
   }

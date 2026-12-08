@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabase } from "@/lib/supabase";
 import { getSessionUser, resolveUserBranch } from "@/lib/auth";
+import { fetchAllAgents } from "@/lib/server-data";
 
 export async function GET(req: NextRequest) {
   const session = await getSessionUser();
@@ -9,13 +9,11 @@ export async function GET(req: NextRequest) {
   }
   const userBranch = await resolveUserBranch(session);
 
-  let query = supabase.from("agents").select("*").order("id", { ascending: false });
-  if (userBranch) {
-    query = query.or(`branch_code.eq.${userBranch},agent_code.ilike.${userBranch}%`);
-  }
-  const { data, error } = await query;
-  if (error) {
-    return NextResponse.json({ detail: error.message }, { status: 400 });
+  let data: any[];
+  try {
+    data = await fetchAllAgents(userBranch);
+  } catch (err: any) {
+    return NextResponse.json({ detail: err.message }, { status: 400 });
   }
 
   const fieldnames = [
