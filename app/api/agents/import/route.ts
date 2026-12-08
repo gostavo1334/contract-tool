@@ -4,7 +4,7 @@ import Papa from "papaparse";
 import ExcelJS from "exceljs";
 import { toLatinDigits } from "@/lib/khmer";
 import { getSessionUser, resolveUserBranch } from "@/lib/auth";
-import { fetchAllAgents } from "@/lib/server-data";
+import { fetchAgentsPage } from "@/lib/server-data";
 
 export async function POST(req: NextRequest) {
   const session = await getSessionUser();
@@ -136,8 +136,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const allAgents = await fetchAllAgents(userBranch);
-    return NextResponse.json({ imported: importedCount, agents: allAgents });
+    const page = await fetchAgentsPage(userBranch, { offset: 0, limit: 100 });
+    return NextResponse.json({ imported: importedCount, agents: page.agents, total: page.total, hasMore: page.hasMore });
   } catch (err: any) {
     return NextResponse.json({ detail: err.message }, { status: 500 });
   }

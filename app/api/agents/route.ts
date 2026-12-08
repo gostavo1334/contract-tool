@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { toLatinDigits } from "@/lib/khmer";
 import { getSessionUser, resolveUserBranch } from "@/lib/auth";
-import { fetchAllAgents } from "@/lib/server-data";
+import { fetchAgentsPage } from "@/lib/server-data";
 
 export async function GET(req: NextRequest) {
   const session = await getSessionUser();
@@ -13,10 +13,16 @@ export async function GET(req: NextRequest) {
   const userBranch = await resolveUserBranch(session);
   const { searchParams } = new URL(req.url);
   const q = (searchParams.get("q") || "").trim();
+  const offset = parseInt(searchParams.get("offset") || "0", 10) || 0;
+  const limit = parseInt(searchParams.get("limit") || "100", 10) || 100;
+  const paginated = searchParams.get("paginated") === "1";
 
   try {
-    const data = await fetchAllAgents(userBranch, q);
-    return NextResponse.json(data);
+    const page = await fetchAgentsPage(userBranch, { q, offset, limit });
+    if (paginated) {
+      return NextResponse.json(page);
+    }
+    return NextResponse.json(page.agents);
   } catch (err: any) {
     return NextResponse.json({ detail: err.message }, { status: 400 });
   }
@@ -95,8 +101,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const allAgents = await fetchAllAgents(userBranch);
-    return NextResponse.json({ agent: resultData, agents: allAgents });
+    const page = await fetchAgentsPage(userBranch, { offset: 0, limit: 100 });
+    return NextResponse.json({ agent: resultData, agents: page.agents, total: page.total, hasMore: page.hasMore });
   } catch (err: any) {
     return NextResponse.json({ detail: err.message }, { status: 400 });
   }

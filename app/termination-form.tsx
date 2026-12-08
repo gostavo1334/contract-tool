@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { Branch, Agent, ContractRecord } from "@/lib/shared";
 import { toLatinAddress } from "@/lib/gazetteer";
 import {
@@ -247,10 +247,40 @@ export default function TerminationForm({
     return reason;
   }, [reason, customReason]);
 
+  // Server-backed quick search (falls back to loaded agents immediately)
+  const [remoteAgents, setRemoteAgents] = useState<Agent[] | null>(null);
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (!query) {
+      setRemoteAgents(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/agents?paginated=1&limit=10&q=${encodeURIComponent(query)}`);
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled && Array.isArray(data?.agents)) {
+          setRemoteAgents(data.agents);
+        }
+      } catch {
+        // fallback to local filter
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
   // Filtered agents for quick search
   const filteredAgents = useMemo(() => {
     const query = searchQuery.trim();
     if (!query) return [];
+    if (remoteAgents !== null) {
+      return remoteAgents.slice(0, 10);
+    }
     const q = query.toLowerCase();
     return agents
       .filter((ag) => {
@@ -265,7 +295,7 @@ export default function TerminationForm({
         );
       })
       .slice(0, 10);
-  }, [agents, searchQuery, currentUser]);
+  }, [agents, remoteAgents, searchQuery, currentUser]);
 
   // Select agent from search and auto-fill original contract date
   const handleSelectAgent = async (ag: Agent) => {

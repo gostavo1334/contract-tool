@@ -7,7 +7,51 @@ import path from "path";
 
 const PAGE_SIZE = 1000;
 
-/** Fetch all matching agents across PostgREST 1,000-row pages. */
+export interface AgentsPageResult {
+  agents: Agent[];
+  total: number;
+  hasMore: boolean;
+}
+
+/** Fetch a single page of agents (default 100 rows) with exact total count. */
+export async function fetchAgentsPage(
+  userBranch: string | null,
+  opts: { q?: string; offset?: number; limit?: number } = {}
+): Promise<AgentsPageResult> {
+  const trimmedQ = (opts.q || "").trim();
+  const qNorm = toLatinDigits(trimmedQ);
+  const offset = Math.max(0, Math.floor(opts.offset || 0));
+  const limit = Math.min(200, Math.max(1, Math.floor(opts.limit || 100)));
+
+  let query = supabase
+    .from("agents")
+    .select("*", { count: "exact" })
+    .order("id", { ascending: false })
+    .range(offset, offset + limit - 1);
+
+  if (userBranch) {
+    query = query.or(`branch_code.eq.${userBranch},agent_code.ilike.${userBranch}%`);
+  }
+
+  if (trimmedQ) {
+    query = query.or(
+      `agent_code.ilike.%${trimmedQ}%,name_kh.ilike.%${trimmedQ}%,name_latin.ilike.%${trimmedQ}%,phone.ilike.%${trimmedQ}%,phone_norm.ilike.%${qNorm}%,id_number.ilike.%${trimmedQ}%,id_number_norm.ilike.%${qNorm}%`
+    );
+  }
+
+  const { data, count, error } = await query;
+  if (error) throw error;
+
+  const agents = (data || []) as Agent[];
+  const total = typeof count === "number" ? count : offset + agents.length;
+  return {
+    agents,
+    total,
+    hasMore: offset + agents.length < total,
+  };
+}
+
+/** Fetch all matching agents across PostgREST 1,000-row pages (used for CSV export). */
 export async function fetchAllAgents(userBranch: string | null, q = ""): Promise<Agent[]> {
   const trimmedQ = q.trim();
   const qNorm = toLatinDigits(trimmedQ);
@@ -50,11 +94,13 @@ export async function getInitData() {
     contractsQuery = contractsQuery.eq("branch_code", userBranch);
   }
 
-  const [branchesRes, settingsRes, contractsRes, agentsData] = await Promise.all([
+  const [branchesRes, settingsRes, contractsRes, agentsPage] = await Promise.all([
     supabase.from("branches").select("*").order("code", { ascending: true }),
     supabase.from("settings").select("*"),
     sessionUser ? contractsQuery.limit(50) : Promise.resolve({ data: [] }),
-    sessionUser ? fetchAllAgents(userBranch) : Promise.resolve([] as Agent[]),
+    sessionUser
+      ? fetchAgentsPage(userBranch, { offset: 0, limit: 100 })
+      : Promise.resolve({ agents: [] as Agent[], total: 0, hasMore: false }),
   ]);
 
   // Load tag reference
@@ -127,8 +173,8 @@ export async function getInitData() {
     settings,
     tag_reference: tagReference,
     recent_contracts: sessionUser ? contracts : [],
-    agents: sessionUser ? agentsData : [],
-    agents_count: sessionUser ? agentsData.length : 0,
+    agents: sessionUser ? agentsPage.agents : [],
+    agents_count: sessionUser ? agentsPage.total : 0,
     current_user: effectiveUser,
   };
 }

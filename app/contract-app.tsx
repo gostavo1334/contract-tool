@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Branch,
   Agent,
@@ -155,20 +155,117 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
   const [agBankNo, setAgBankNo] = useState<string>("");
   const [agAddr, setAgAddr] = useState<string>("");
   const [dbAgentSearch, setDbAgentSearch] = useState<string>("");
-  const [dbAgentVisibleCount, setDbAgentVisibleCount] = useState<number>(100);
-  const [searchedAgentVisibleCount, setSearchedAgentVisibleCount] = useState<number>(100);
+  const [agentsTotal, setAgentsTotal] = useState<number>(initialData.agents_count ?? initialData.agents.length);
+  const [agentsHasMore, setAgentsHasMore] = useState<boolean>(
+    initialData.agents.length < (initialData.agents_count ?? initialData.agents.length)
+  );
+  const [agentsLoadingMore, setAgentsLoadingMore] = useState<boolean>(false);
+  const dbFetchSeqRef = useRef<number>(0);
+  const dbFetchInFlightRef = useRef<boolean>(false);
+  const dbSearchMountedRef = useRef<boolean>(false);
 
-  const filteredDbAgents = useMemo(() => {
-    const q = dbAgentSearch.trim().toLowerCase();
-    if (!q) return agents;
-    return agents.filter(
-      (ag) =>
-        (ag.name_kh || "").toLowerCase().includes(q) ||
-        (ag.name_latin || "").toLowerCase().includes(q) ||
-        (ag.agent_code || "").toLowerCase().includes(q) ||
-        (ag.phone || "").toLowerCase().includes(q)
-    );
-  }, [agents, dbAgentSearch]);
+  const [searchedTotal, setSearchedTotal] = useState<number>(initialData.agents_count ?? initialData.agents.length);
+  const [searchedHasMore, setSearchedHasMore] = useState<boolean>(
+    initialData.agents.length < (initialData.agents_count ?? initialData.agents.length)
+  );
+  const [searchedLoading, setSearchedLoading] = useState<boolean>(false);
+  const searchFetchSeqRef = useRef<number>(0);
+  const searchFetchInFlightRef = useRef<boolean>(false);
+
+  const fetchDbAgentsPage = async (offset: number, q: string, append: boolean) => {
+    if (append && dbFetchInFlightRef.current) return;
+    dbFetchInFlightRef.current = true;
+    const seq = ++dbFetchSeqRef.current;
+    setAgentsLoadingMore(true);
+    try {
+      const params = new URLSearchParams({
+        paginated: "1",
+        offset: String(offset),
+        limit: "100",
+      });
+      if (q.trim()) params.set("q", q.trim());
+      const res = await fetch(`/api/agents?${params.toString()}`);
+      if (!res.ok || seq !== dbFetchSeqRef.current) return;
+      const data = await res.json();
+      const incoming: Agent[] = Array.isArray(data?.agents) ? data.agents : [];
+      const total = typeof data?.total === "number" ? data.total : incoming.length;
+      setAgents((prev) => {
+        if (!append) return incoming;
+        const seen = new Set(prev.map((a) => a.id));
+        const merged = [...prev];
+        for (const item of incoming) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            merged.push(item);
+          }
+        }
+        return merged;
+      });
+      setAgentsTotal(total);
+      setAgentsHasMore(Boolean(data?.hasMore));
+    } catch {
+      // ignore network error
+    } finally {
+      if (seq === dbFetchSeqRef.current) {
+        setAgentsLoadingMore(false);
+        dbFetchInFlightRef.current = false;
+      }
+    }
+  };
+
+  const fetchSearchedAgentsPage = async (offset: number, q: string, append: boolean) => {
+    if (append && searchFetchInFlightRef.current) return;
+    searchFetchInFlightRef.current = true;
+    const seq = ++searchFetchSeqRef.current;
+    setSearchedLoading(true);
+    try {
+      const params = new URLSearchParams({
+        paginated: "1",
+        offset: String(offset),
+        limit: "100",
+      });
+      if (q.trim()) params.set("q", q.trim());
+      const res = await fetch(`/api/agents?${params.toString()}`);
+      if (!res.ok || seq !== searchFetchSeqRef.current) return;
+      const data = await res.json();
+      const incoming: Agent[] = Array.isArray(data?.agents) ? data.agents : [];
+      const total = typeof data?.total === "number" ? data.total : incoming.length;
+      setSearchedAgents((prev) => {
+        if (!append) return incoming;
+        const seen = new Set(prev.map((a) => a.id));
+        const merged = [...prev];
+        for (const item of incoming) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            merged.push(item);
+          }
+        }
+        return merged;
+      });
+      setSearchedTotal(total);
+      setSearchedHasMore(Boolean(data?.hasMore));
+    } catch {
+      // ignore network error
+    } finally {
+      if (seq === searchFetchSeqRef.current) {
+        setSearchedLoading(false);
+        searchFetchInFlightRef.current = false;
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!dbSearchMountedRef.current) {
+      dbSearchMountedRef.current = true;
+      return;
+    }
+    if (!currentUser) return;
+    const timer = setTimeout(() => {
+      fetchDbAgentsPage(0, dbAgentSearch, false);
+    }, 250);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dbAgentSearch, currentUser]);
 
   // Preview panel & generated files
   const [previewData, setPreviewData] = useState<any>(null);
@@ -817,20 +914,14 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     }
   };
 
-  // Live filter for old agents search
+  // Live server search for old agents search (debounced)
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleLiveSearch = (q: string) => {
     setAgentSearchQuery(q);
-    setSearchedAgentVisibleCount(100);
-    const low = q.toLowerCase();
-    const filtered = agents.filter(
-      (ag) =>
-        (ag.agent_code || "").toLowerCase().includes(low) ||
-        (ag.name_kh || "").toLowerCase().includes(low) ||
-        (ag.name_latin || "").toLowerCase().includes(low) ||
-        (ag.phone || "").toLowerCase().includes(low) ||
-        (ag.id_number || "").toLowerCase().includes(low)
-    );
-    setSearchedAgents(filtered);
+    if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    searchDebounceRef.current = setTimeout(() => {
+      fetchSearchedAgentsPage(0, q, false);
+    }, 250);
   };
 
   // Save Branch Admin
@@ -890,7 +981,11 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     });
     if (res.ok) {
       const d = await res.json();
-      setAgents(d.agents);
+      const nextAgents = Array.isArray(d.agents) ? d.agents : [];
+      setAgents(nextAgents);
+      if (typeof d.total === "number") setAgentsTotal(d.total);
+      if (typeof d.hasMore === "boolean") setAgentsHasMore(d.hasMore);
+      setDbAgentSearch("");
       setAgEditId(null);
       setAgCode("");
       setAgNameKh("");
@@ -926,7 +1021,9 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
         return;
       }
       setAgents((prev) => prev.filter((a) => a.id !== ag.id));
+      setAgentsTotal((t) => Math.max(0, t - 1));
       setSearchedAgents((prev) => prev.filter((a) => a.id !== ag.id));
+      setSearchedTotal((t) => Math.max(0, t - 1));
       if (agEditId === ag.id) {
         setAgEditId(null);
         setAgCode("");
@@ -953,7 +1050,11 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     const res = await fetch("/api/agents/import", { method: "POST", body: fd });
     if (res.ok) {
       const d = await res.json();
-      setAgents(d.agents);
+      const nextAgents = Array.isArray(d.agents) ? d.agents : [];
+      setAgents(nextAgents);
+      if (typeof d.total === "number") setAgentsTotal(d.total);
+      if (typeof d.hasMore === "boolean") setAgentsHasMore(d.hasMore);
+      setDbAgentSearch("");
       showStatus(`បាននាំចូលភ្នាក់ងារចំនួន ${d.imported} នាក់ដោយជោគជ័យ!`);
     } else {
       showStatus("កំហុសក្នុងការនាំចូល", true);
@@ -1027,12 +1128,16 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
           if (Array.isArray(c)) setRecentContracts(c);
         })
         .catch(() => {});
-      fetch("/api/agents")
-        .then((r) => (r.ok ? r.json() : []))
-        .then((ag) => {
-          if (Array.isArray(ag)) {
-            setAgents(ag);
-            setSearchedAgents(ag);
+      fetch("/api/agents?paginated=1&offset=0&limit=100")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d && Array.isArray(d.agents)) {
+            setAgents(d.agents);
+            setAgentsTotal(typeof d.total === "number" ? d.total : d.agents.length);
+            setAgentsHasMore(Boolean(d.hasMore));
+            setSearchedAgents(d.agents);
+            setSearchedTotal(typeof d.total === "number" ? d.total : d.agents.length);
+            setSearchedHasMore(Boolean(d.hasMore));
           }
         })
         .catch(() => {});
@@ -1052,7 +1157,11 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     setAuthUsers([]);
     setRecentContracts([]);
     setAgents([]);
+    setAgentsTotal(0);
+    setAgentsHasMore(false);
     setSearchedAgents([]);
+    setSearchedTotal(0);
+    setSearchedHasMore(false);
     fetch("/api/branches")
       .then((r) => (r.ok ? r.json() : []))
       .then((b) => {
@@ -1277,10 +1386,11 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                   onScroll={(e) => {
                     const el = e.currentTarget;
                     if (
-                      searchedAgentVisibleCount < searchedAgents.length &&
-                      el.scrollTop + el.clientHeight >= el.scrollHeight - 120
+                      searchedHasMore &&
+                      !searchedLoading &&
+                      el.scrollTop + el.clientHeight >= el.scrollHeight - 100
                     ) {
-                      setSearchedAgentVisibleCount((c) => Math.min(c + 100, searchedAgents.length));
+                      fetchSearchedAgentsPage(searchedAgents.length, agentSearchQuery, true);
                     }
                   }}
                 >
@@ -1297,7 +1407,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                       </tr>
                     </thead>
                     <tbody>
-                      {searchedAgents.length === 0 ? (
+                      {searchedAgents.length === 0 && !searchedLoading ? (
                         <tr>
                           <td colSpan={7} style={{ textAlign: "center", color: "var(--muted)" }}>
                             រកមិនឃើញភ្នាក់ងារទេ
@@ -1305,7 +1415,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                         </tr>
                       ) : (
                         <>
-                          {searchedAgents.slice(0, searchedAgentVisibleCount).map((ag) => (
+                          {searchedAgents.map((ag) => (
                             <tr key={ag.id}>
                               <td>
                                 <span className="badge badge-old">{ag.agent_code || "-"}</span>
@@ -1337,10 +1447,12 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                               </td>
                             </tr>
                           ))}
-                          {searchedAgentVisibleCount < searchedAgents.length && (
+                          {(searchedLoading || searchedHasMore) && (
                             <tr>
                               <td colSpan={7} style={{ textAlign: "center", color: "var(--muted)", padding: "10px" }}>
-                                អូសចុះក្រោមដើម្បីមើលបន្ថែម ({searchedAgentVisibleCount} / {searchedAgents.length})
+                                {searchedLoading
+                                  ? "កំពុងផ្ទុកទិន្នន័យបន្ថែម... (Loading...)"
+                                  : `អូសចុះក្រោមដើម្បីផ្ទុកបន្ថែម (${searchedAgents.length} / ${searchedTotal})`}
                               </td>
                             </tr>
                           )}
@@ -2296,15 +2408,11 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                     type="text"
                     value={dbAgentSearch}
                     placeholder="ស្វែងរកតាម កូដភ្នាក់ងារ, ឈ្មោះខ្មែរ, ឈ្មោះឡាតាំង, លេខទូរស័ព្ទ..."
-                    onChange={(e) => {
-                      setDbAgentSearch(e.target.value);
-                      setDbAgentVisibleCount(100);
-                    }}
+                    onChange={(e) => setDbAgentSearch(e.target.value)}
                   />
                 </div>
                 <span className="badge badge-new">
-                  បង្ហាញ៖ {Math.min(dbAgentVisibleCount, filteredDbAgents.length)} / {filteredDbAgents.length} នាក់
-                  {dbAgentSearch.trim() ? ` (សរុប ${agents.length})` : ""}
+                  បង្ហាញ៖ {agents.length} / {agentsTotal} នាក់
                 </span>
               </div>
 
@@ -2314,10 +2422,11 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                 onScroll={(e) => {
                   const el = e.currentTarget;
                   if (
-                    dbAgentVisibleCount < filteredDbAgents.length &&
+                    agentsHasMore &&
+                    !agentsLoadingMore &&
                     el.scrollTop + el.clientHeight >= el.scrollHeight - 200
                   ) {
-                    setDbAgentVisibleCount((c) => Math.min(c + 100, filteredDbAgents.length));
+                    fetchDbAgentsPage(agents.length, dbAgentSearch, true);
                   }
                 }}
               >
@@ -2337,7 +2446,14 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredDbAgents.slice(0, dbAgentVisibleCount).map((ag) => (
+                    {agents.length === 0 && !agentsLoadingMore ? (
+                      <tr>
+                        <td colSpan={10} style={{ textAlign: "center", color: "var(--muted)", padding: "18px" }}>
+                          រកមិនឃើញភ្នាក់ងារទេ
+                        </td>
+                      </tr>
+                    ) : (
+                      agents.map((ag) => (
                         <tr key={ag.id}>
                           <td className="nowrap" style={{ color: "var(--muted)" }}>{ag.id}</td>
                           <td className="nowrap">
@@ -2399,11 +2515,14 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                             </div>
                           </td>
                         </tr>
-                      ))}
-                    {dbAgentVisibleCount < filteredDbAgents.length && (
+                      ))
+                    )}
+                    {(agentsLoadingMore || agentsHasMore) && (
                       <tr>
                         <td colSpan={10} style={{ textAlign: "center", color: "var(--muted)", padding: "14px" }}>
-                          អូសចុះក្រោមដើម្បីមើលបន្ថែម ({dbAgentVisibleCount} / {filteredDbAgents.length} នាក់)
+                          {agentsLoadingMore
+                            ? "កំពុងផ្ទុកទិន្នន័យបន្ថែម... (Loading...)"
+                            : `អូសចុះក្រោមដើម្បីផ្ទុកបន្ថែម (${agents.length} / ${agentsTotal} នាក់)`}
                         </td>
                       </tr>
                     )}
