@@ -156,9 +156,6 @@ export default function TerminationForm({
   const [handoverDate, setHandoverDate] = useState<string>(today || "");
   const [reason, setReason] = useState<string>("Agent voluntarily resigns");
   const [customReason, setCustomReason] = useState<string>("");
-  const [signer, setSigner] = useState<"BRANCH_DIRECTOR" | "VGD">("BRANCH_DIRECTOR");
-  const [vgdName, setVgdName] = useState<string>("NGUYEN TRONG TUAN ANH");
-  const [vgdTitle, setVgdTitle] = useState<string>("Vice General Director");
   const [idCardPhotos, setIdCardPhotos] = useState<TerminationPhotoItem[]>([]);
   const [isUploadingPhotos, setIsUploadingPhotos] = useState(false);
 
@@ -326,7 +323,14 @@ export default function TerminationForm({
     setAccountNo(ag.bank_account_no || "");
     setIsSearching(false);
 
-    // 1) Immediate local lookup from contracts prop, fallback to agent.created_at
+    // 1) Prioritize sign_date from agents table
+    const agentSignDate = formatDateToDDMMYYYY(ag.sign_date);
+    if (agentSignDate) {
+      setContractDate(agentSignDate);
+      return;
+    }
+
+    // 2) Fallback: local lookup from contracts prop, then agent.created_at
     const localDate =
       findOriginalContractDate(contracts as any[], ag) ||
       formatDateToDDMMYYYY(ag.created_at);
@@ -334,7 +338,7 @@ export default function TerminationForm({
       setContractDate(localDate);
     }
 
-    // 2) Remote lookup from /api/contracts for full history match
+    // 3) Remote lookup from /api/contracts for full history match
     try {
       const params = new URLSearchParams();
       if (ag.id) params.set("agent_id", String(ag.id));
@@ -404,9 +408,7 @@ export default function TerminationForm({
       handover_date: handoverDate || terminationDate,
       termination_reason: resolvedReason,
       id_card_photos: idCardPhotos,
-      signer: signer,
-      vgd_name: vgdName,
-      vgd_title: vgdTitle,
+      signer: "BRANCH_DIRECTOR",
       agent_title: agentTitle,
       agent_name: agentName,
       id_no: idNo,
@@ -444,9 +446,6 @@ export default function TerminationForm({
     handoverDate,
     resolvedReason,
     idCardPhotos,
-    signer,
-    vgdName,
-    vgdTitle,
     agentTitle,
     agentName,
     idNo,
@@ -750,51 +749,12 @@ export default function TerminationForm({
               <div className="term-signer-toggle">
                 <button
                   type="button"
-                  className={`term-signer-btn${signer === "BRANCH_DIRECTOR" ? " active" : ""}`}
-                  onClick={() => setSigner("BRANCH_DIRECTOR")}
+                  className="term-signer-btn active"
                 >
                   Branch Director
                 </button>
-                <button
-                  type="button"
-                  className={`term-signer-btn${signer === "VGD" ? " active" : ""}`}
-                  onClick={() => setSigner("VGD")}
-                >
-                  Vice General Director
-                </button>
               </div>
             </div>
-
-            {signer === "VGD" && (
-              <div
-                style={{
-                  background: "#f8fafc",
-                  padding: 12,
-                  borderRadius: 8,
-                  border: "1px solid #e2e8f0",
-                  marginBottom: 12,
-                }}
-              >
-                <div className="grid-2">
-                  <div className="form-group">
-                    <label>ឈ្មោះ VGD (VGD Name)</label>
-                    <input
-                      type="text"
-                      value={vgdName}
-                      onChange={(e) => setVgdName(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>តួនាទី VGD (VGD Title)</label>
-                    <input
-                      type="text"
-                      value={vgdTitle}
-                      onChange={(e) => setVgdTitle(e.target.value)}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
 
             <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)" }}>
               The Termination Agreement (Doc 02) is always signed by the Branch Director (
@@ -1764,9 +1724,7 @@ export default function TerminationForm({
               <div className="term-review-item">
                 <span className="term-review-label">Docs 03, 04, 05 Signer</span>
                 <span className="term-review-value">
-                  {signer === "VGD"
-                    ? `${vgdTitle} (${vgdName})`
-                    : `Branch Director (${currentBranch.director_latin || currentBranch.director_kh})`}
+                  Branch Director ({currentBranch.director_latin || currentBranch.director_kh})
                 </span>
               </div>
               <div className="term-review-item" style={{ gridColumn: "1 / -1" }}>

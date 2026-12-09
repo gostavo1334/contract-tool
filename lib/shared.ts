@@ -41,6 +41,7 @@ export interface Agent {
   company_reg_date: string;
   company_tax_no: string;
   company_address: string;
+  sign_date?: string;
   created_at?: string;
   updated_at?: string;
 }
@@ -85,6 +86,8 @@ export interface ContractFormPayload {
   contract_no: string;
   agent_code?: string;
   contract_date: string;
+  signer_type?: "BRANCH_DIRECTOR" | "VICE_DIRECTOR";
+  vice_director_name?: string;
   digit_style?: "khmer" | "latin" | null;
   agent_id?: number | null;
   agent_title?: string;

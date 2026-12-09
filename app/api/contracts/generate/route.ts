@@ -118,14 +118,30 @@ export async function POST(req: NextRequest) {
 
     let savedAgent: any = null;
     if (payload.agent_id) {
+      const { data: existingById } = await supabase
+        .from("agents")
+        .select("sign_date")
+        .eq("id", payload.agent_id)
+        .maybeSingle();
+      if (!existingById?.sign_date) {
+        agentPayload.sign_date = preparedKh.date_info.ddmmyyyy;
+      }
       const { data } = await supabase.from("agents").update(agentPayload).eq("id", payload.agent_id).select().single();
       savedAgent = data;
     } else {
-      const { data: existCode } = await supabase.from("agents").select("id").eq("agent_code", contractNo).maybeSingle();
+      const { data: existCode } = await supabase
+        .from("agents")
+        .select("id, sign_date")
+        .eq("agent_code", contractNo)
+        .maybeSingle();
       if (existCode) {
+        if (!existCode.sign_date) {
+          agentPayload.sign_date = preparedKh.date_info.ddmmyyyy;
+        }
         const { data } = await supabase.from("agents").update(agentPayload).eq("id", existCode.id).select().single();
         savedAgent = data;
       } else {
+        agentPayload.sign_date = preparedKh.date_info.ddmmyyyy;
         agentPayload.created_at = new Date().toISOString();
         const { data } = await supabase.from("agents").insert(agentPayload).select().single();
         savedAgent = data;

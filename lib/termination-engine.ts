@@ -327,7 +327,7 @@ export async function generateTerminationDocuments(
   // Documents 03, 04, 05 follow case parameter signer: either VGD or Branch Director
   const isVgd = payload.signer === "VGD";
   const signerName = isVgd
-    ? (payload.vgd_name || "NGUYEN TRONG TUAN ANH").trim()
+    ? (payload.vgd_name || "Nguyen Hoang Trung").trim()
     : branchDirectorName;
   const signerTitle = isVgd
     ? (payload.vgd_title || "Vice General Director").trim()

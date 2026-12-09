@@ -69,6 +69,7 @@ export async function POST(req: NextRequest) {
       company_reg_date: (body.company_reg_date || "").trim(),
       company_tax_no: (body.company_tax_no || "").trim(),
       company_address: (body.company_address || "").trim(),
+      sign_date: (body.sign_date || "").trim(),
       updated_at: new Date().toISOString(),
     };
 

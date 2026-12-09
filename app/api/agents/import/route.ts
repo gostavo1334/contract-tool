@@ -67,6 +67,7 @@ export async function POST(req: NextRequest) {
       bank_account_name: ["bank_account_name", "account_name", "ឈ្មោះគណនីធនាគារ", "ឈ្មោះគណនី"],
       bank_account_no: ["bank_account_no", "account_no", "account_number", "លេខគណនីធនាគារ", "លេខគណនី"],
       branch_code: ["branch_code", "branch", "សាខា", "កូដសាខា"],
+      sign_date: ["sign_date", "signed_date", "contract_date", "ថ្ងៃចុះកិច្ចសន្យា", "ថ្ងៃចុះកិច្ចសន្យាដើម", "ថ្ងៃចុះហត្ថលេខា"],
     };
 
     let importedCount = 0;
@@ -113,6 +114,7 @@ export async function POST(req: NextRequest) {
           bank_name: mapped.bank_name || "eMoney",
           bank_account_name: mapped.bank_account_name || mapped.name_latin || "",
           bank_account_no: mapped.bank_account_no || "",
+          ...(mapped.sign_date ? { sign_date: mapped.sign_date } : {}),
           updated_at: new Date().toISOString(),
         };
 

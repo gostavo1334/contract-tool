@@ -15,6 +15,7 @@ import {
   KHMER_TO_ENGLISH_PROVINCE,
 } from "@/lib/shared";
 import { composeKhmerAddress } from "@/lib/khmer";
+import { resolveGazetteerAddress } from "@/lib/gazetteer";
 import AddressCascadePicker from "./address-picker";
 import TerminationForm from "./termination-form";
 
@@ -85,6 +86,8 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
   const [branchCode, setBranchCode] = useState<string>(branches[0]?.code || "MONA");
   const [contractNo, setContractNo] = useState<string>(branches[0]?.next_contract_no || "MONA011");
   const [contractDate, setContractDate] = useState<string>(initialData.today || "");
+  const [signerType, setSignerType] = useState<"BRANCH_DIRECTOR" | "VICE_DIRECTOR">("BRANCH_DIRECTOR");
+  const [viceDirectorName, setViceDirectorName] = useState<string>("Nguyen Hoang Trung");
   const [datePreview, setDatePreview] = useState<string>("");
   const [digitStyle, setDigitStyle] = useState<"khmer" | "latin">("khmer");
   const [agentId, setAgentId] = useState<number | null>(null);
@@ -153,6 +156,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
   const [agBankName, setAgBankName] = useState<string>("eMoney");
   const [agBankAccName, setAgBankAccName] = useState<string>("");
   const [agBankNo, setAgBankNo] = useState<string>("");
+  const [agSignDate, setAgSignDate] = useState<string>("");
   const [agAddr, setAgAddr] = useState<string>("");
   const [dbAgentSearch, setDbAgentSearch] = useState<string>("");
   const [agentsTotal, setAgentsTotal] = useState<number>(initialData.agents_count ?? initialData.agents.length);
@@ -420,7 +424,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     if (!currentUser?.branchCode && det && det !== branchCode && branches.some((b) => b.code === det)) {
       setBranchCode(det);
     }
-    if (templateType === "OLD") {
+    if (flowMode === "OLD") {
       const exact = agents.find((ag) => ag.agent_code?.toUpperCase() === upper.trim());
       if (exact) {
         fillFormFromAgent(exact, false);
@@ -433,7 +437,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     const b = branches.find((x) => x.code === code);
     if (!b) return;
 
-    if (templateType === "OLD") {
+    if (flowMode === "OLD") {
       const bAgents = agents.filter((ag) => agentBranchCode(ag, branches) === code);
       if (bAgents.length > 0) {
         fillFormFromAgent(bAgents[0], true);
@@ -450,17 +454,12 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
 
   const openContractFlow = (type: "NEW" | "OLD", lang?: "kh" | "en") => {
     setFlowMode(type);
-    setTemplateType(type);
+    setTemplateType("NEW");
     if (lang) setContractLang(lang);
     setActiveTab("form");
     setPreviewData(null);
-    setDigitStyle(type === "OLD" ? settings.old_digit_style : settings.new_digit_style);
-
-    if (type === "OLD") {
-      setEqPrinter(true);
-    } else {
-      setEqPrinter(false);
-    }
+    setDigitStyle(settings.new_digit_style);
+    setEqPrinter(false);
     if (!contractDate) setContractDate(today);
 
     const b = branches.find((x) => x.code === branchCode) || branches[0];
@@ -489,6 +488,10 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     const agCodeVal = (ag.agent_code || "").trim().toUpperCase();
     if (agCodeVal) setContractNo(agCodeVal);
 
+    if (ag.sign_date && ag.sign_date.trim()) {
+      setContractDate(ag.sign_date.trim());
+    }
+
     const agBr = agentBranchCode(ag, branches);
     if (!currentUser?.branchCode && agBr && branches.some((b) => b.code === agBr)) {
       setBranchCode(agBr);
@@ -499,13 +502,43 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     setIdNumber(ag.id_number || "");
     setPhone(ag.phone || "");
     setEmail(ag.email || "");
-    setHouseNo(ag.house_no || "");
-    setStreet(ag.street || "");
-    setVillage(ag.village || "");
-    setCommune(ag.commune || "");
-    setDistrict(ag.district || "");
-    setProvince(ag.province || "");
-    setAddressFull(ag.address_full || "");
+    const resolvedAddr = resolveGazetteerAddress({
+      house_no: ag.house_no,
+      street: ag.street,
+      village: ag.village,
+      commune: ag.commune,
+      district: ag.district,
+      province: ag.province,
+      address_full: ag.address_full,
+    });
+    const nextHouseNo = resolvedAddr.house_no || ag.house_no || "";
+    const nextStreet = resolvedAddr.street || ag.street || "";
+    const nextVillage = resolvedAddr.village || ag.village || "";
+    const nextCommune = resolvedAddr.commune || ag.commune || "";
+    const nextDistrict = resolvedAddr.district || ag.district || "";
+    const nextProvince = resolvedAddr.province || ag.province || "";
+
+    setHouseNo(nextHouseNo);
+    setStreet(nextStreet);
+    setVillage(nextVillage);
+    setCommune(nextCommune);
+    setDistrict(nextDistrict);
+    setProvince(nextProvince);
+
+    const hasKhmerAddr = /[\u1780-\u17FF]/.test(ag.address_full || "");
+    if (!ag.address_full || (!hasKhmerAddr && resolvedAddr.province && resolvedAddr.district)) {
+      const composed = composeKhmerAddress({
+        house_no: nextHouseNo,
+        street: nextStreet,
+        village: nextVillage,
+        commune: nextCommune,
+        district: nextDistrict,
+        province: nextProvince,
+      });
+      setAddressFull(composed || ag.address_full || "");
+    } else {
+      setAddressFull(ag.address_full || "");
+    }
     setBankName(ag.bank_name || "eMoney");
     setBankAccountName(ag.bank_account_name || ag.name_latin || "");
     setBankAccountNo(ag.bank_account_no || "");
@@ -551,6 +584,8 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     setEqScale(false);
     setEqBasket(false);
     setFixedDeposit(50);
+    setContractDate(today || initialData.today || "");
+    setSignerType("BRANCH_DIRECTOR");
 
     const b = branches.find((x) => x.code === branchCode) || branches[0];
     if (b) {
@@ -622,6 +657,8 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
       contract_no: normalizedContractNo,
       agent_code: normalizedContractNo,
       contract_date: contractDate,
+      signer_type: signerType,
+      vice_director_name: viceDirectorName,
       digit_style: digitStyle,
       agent_id: agentId,
       agent_title: agentTitle,
@@ -976,6 +1013,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
         bank_name: agBankName,
         bank_account_name: agBankAccName || agNameLatin,
         bank_account_no: agBankNo,
+        sign_date: agSignDate,
         address_full: agAddr,
       }),
     });
@@ -995,6 +1033,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
       setAgBankName("eMoney");
       setAgBankAccName("");
       setAgBankNo("");
+      setAgSignDate("");
       setAgAddr("");
       showStatus("បានរក្សាទុកភ្នាក់ងារដោយជោគជ័យ!");
     } else {
@@ -1034,6 +1073,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
         setAgBankName("eMoney");
         setAgBankAccName("");
         setAgBankNo("");
+        setAgSignDate("");
         setAgAddr("");
       }
       showStatus(`បានលុបទិន្នន័យភ្នាក់ងារ «${identifier}» ដោយជោគជ័យ!`);
@@ -1550,24 +1590,100 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                 </div>
                 <div style={{ marginTop: 10, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, fontSize: "0.85rem", color: "#64748b" }}>
                   <div>
-                    <strong>Branch:</strong> {currentBranch ? (KHMER_TO_ENGLISH_PROVINCE[currentBranch.province_kh] || currentBranch.code) : branchCode} / {currentBranch?.province_kh || ""} — <strong>Director:</strong> {currentBranch ? directorBodyName(currentBranch) : "-"}
+                    <strong>Branch:</strong> {currentBranch ? (KHMER_TO_ENGLISH_PROVINCE[currentBranch.province_kh] || currentBranch.code) : branchCode} / {currentBranch?.province_kh || ""} — <strong>{signerType === "VICE_DIRECTOR" ? "Vice General Director (អគ្គនាយករង):" : "Branch Director (នាយកសាខា):"}</strong>{" "}
+                    {signerType === "VICE_DIRECTOR"
+                      ? viceDirectorName || "Nguyen Hoang Trung"
+                      : currentBranch
+                        ? directorBodyName(currentBranch)
+                        : "-"}
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span>ជ្រើសរើសសាខា៖</span>
-                    <select
-                      value={branchCode}
-                      onChange={(e) => onBranchChange(e.target.value)}
-                      style={{ padding: "4px 8px", fontSize: "0.82rem", width: "auto" }}
-                      disabled={Boolean(currentUser?.branchCode)}
-                    >
-                      {branches.map((b) => (
-                        <option key={b.code} value={b.code}>
-                          {b.code} — {b.province_kh}
-                        </option>
-                      ))}
-                    </select>
+                  <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <span>អ្នកចុះហត្ថលេខា៖</span>
+                      <div
+                        style={{
+                          display: "inline-flex",
+                          borderRadius: 8,
+                          overflow: "hidden",
+                          border: "1px solid var(--border)",
+                          background: "#f8fafc",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSignerType("BRANCH_DIRECTOR")}
+                          style={{
+                            padding: "4px 10px",
+                            fontSize: "0.78rem",
+                            fontWeight: 600,
+                            border: "none",
+                            cursor: "pointer",
+                            background: signerType === "BRANCH_DIRECTOR" ? "var(--primary-gradient)" : "transparent",
+                            color: signerType === "BRANCH_DIRECTOR" ? "#ffffff" : "#475569",
+                          }}
+                        >
+                          Branch Director
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSignerType("VICE_DIRECTOR")}
+                          style={{
+                            padding: "4px 10px",
+                            fontSize: "0.78rem",
+                            fontWeight: 600,
+                            border: "none",
+                            cursor: "pointer",
+                            background: signerType === "VICE_DIRECTOR" ? "var(--primary-gradient)" : "transparent",
+                            color: signerType === "VICE_DIRECTOR" ? "#ffffff" : "#475569",
+                          }}
+                        >
+                          Vice General Director (អគ្គនាយករង)
+                        </button>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span>ជ្រើសរើសសាខា៖</span>
+                      <select
+                        value={branchCode}
+                        onChange={(e) => onBranchChange(e.target.value)}
+                        style={{ padding: "4px 8px", fontSize: "0.82rem", width: "auto" }}
+                        disabled={Boolean(currentUser?.branchCode)}
+                      >
+                        {branches.map((b) => (
+                          <option key={b.code} value={b.code}>
+                            {b.code} — {b.province_kh}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 </div>
+                {signerType === "VICE_DIRECTOR" && (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      padding: "10px 12px",
+                      borderRadius: 8,
+                      background: "#fff7ed",
+                      border: "1px solid #fed7aa",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <label style={{ margin: 0, fontSize: "0.82rem", fontWeight: 600, color: "#9a3412", whiteSpace: "nowrap" }}>
+                      ឈ្មោះ Vice General Director (អគ្គនាយករង):
+                    </label>
+                    <input
+                      type="text"
+                      value={viceDirectorName}
+                      onChange={(e) => setViceDirectorName(e.target.value)}
+                      placeholder="Nguyen Hoang Trung"
+                      style={{ flex: 1, minWidth: 220, padding: "5px 10px", fontSize: "0.85rem" }}
+                    />
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2062,8 +2178,8 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                           <br />
                           <strong>{isEn ? "Party A (Branch):" : "ភាគី ក (ក្នុងតួកិច្ចសន្យា)៖"}</strong>{" "}
                           {isEn
-                            ? `Represented by ${ctx.director_latin}, Branch Director of ${ctx.branch_province_en}`
-                            : `តំណាងដោយលោក ${ctx.director_body_name} នាយកសាខា ${ctx.branch_province_kh}`}
+                            ? `Represented by ${ctx.director_latin}, ${ctx.director_title_en || "Branch Director"}${ctx.branch_province_en ? ` of ${ctx.branch_province_en}` : ""}`
+                            : `តំណាងដោយលោក ${ctx.director_body_name} ${ctx.director_title_kh || "នាយកសាខា"}${ctx.branch_province_kh ? ` ${ctx.branch_province_kh}` : ""}`}
                           <br />
                           <strong>{isEn ? "Party A Signature:" : "ហត្ថលេខាភាគី ក (២ កន្លែង)៖"}</strong> {ctx.director_latin}
                           <br />
@@ -2364,6 +2480,15 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                     onChange={(e) => setAgBankAccName(e.target.value)}
                   />
                 </div>
+                <div className="form-group">
+                  <label>ថ្ងៃចុះកិច្ចសន្យា (Sign Date)</label>
+                  <input
+                    type="text"
+                    value={agSignDate}
+                    placeholder="DD/MM/YYYY (ឧ. 09/12/2026)"
+                    onChange={(e) => setAgSignDate(e.target.value)}
+                  />
+                </div>
                 <div className="form-group" style={{ gridColumn: "1 / -1" }}>
                   <label>អាសយដ្ឋានពេញលេញ</label>
                   <input
@@ -2391,6 +2516,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                       setAgBankName("eMoney");
                       setAgBankAccName("");
                       setAgBankNo("");
+                      setAgSignDate("");
                       setAgAddr("");
                     }}
                   >
@@ -2440,6 +2566,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                       <th>ឈ្មោះឡាតាំង</th>
                       <th>អត្តសញ្ញាណប័ណ្ណ</th>
                       <th>ទូរស័ព្ទ</th>
+                      <th>ថ្ងៃចុះកិច្ចសន្យា (Sign Date)</th>
                       <th>គណនីធនាគារ</th>
                       <th style={{ minWidth: 240 }}>អាសយដ្ឋាន</th>
                       <th>សកម្មភាព</th>
@@ -2448,7 +2575,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                   <tbody>
                     {agents.length === 0 && !agentsLoadingMore ? (
                       <tr>
-                        <td colSpan={10} style={{ textAlign: "center", color: "var(--muted)", padding: "18px" }}>
+                        <td colSpan={11} style={{ textAlign: "center", color: "var(--muted)", padding: "18px" }}>
                           រកមិនឃើញភ្នាក់ងារទេ
                         </td>
                       </tr>
@@ -2468,6 +2595,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                           <td style={{ minWidth: 130 }}>{ag.name_latin}</td>
                           <td className="nowrap">{ag.id_number}</td>
                           <td className="nowrap">{ag.phone}</td>
+                          <td className="nowrap">{ag.sign_date || "-"}</td>
                           <td style={{ minWidth: 180 }}>
                             {ag.bank_name}: {ag.bank_account_no} ({ag.bank_account_name})
                           </td>
@@ -2489,6 +2617,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                                   setAgBankName(ag.bank_name || "eMoney");
                                   setAgBankAccName(ag.bank_account_name || ag.name_latin || "");
                                   setAgBankNo(ag.bank_account_no || "");
+                                  setAgSignDate(ag.sign_date || "");
                                   setAgAddr(ag.address_full || "");
                                   window.scrollTo({ top: 0, behavior: "smooth" });
                                 }}
@@ -2519,7 +2648,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                     )}
                     {(agentsLoadingMore || agentsHasMore) && (
                       <tr>
-                        <td colSpan={10} style={{ textAlign: "center", color: "var(--muted)", padding: "14px" }}>
+                        <td colSpan={11} style={{ textAlign: "center", color: "var(--muted)", padding: "14px" }}>
                           {agentsLoadingMore
                             ? "កំពុងផ្ទុកទិន្នន័យបន្ថែម... (Loading...)"
                             : `អូសចុះក្រោមដើម្បីផ្ទុកបន្ថែម (${agents.length} / ${agentsTotal} នាក់)`}
@@ -2548,6 +2677,9 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                     <th>សាខា</th>
                     <th>ភ្នាក់ងារ (ភាគី ខ)</th>
                     <th>ទម្រង់</th>
+                    <th style={{ minWidth: 170 }}>Xprinter XP-DT427B thermal printer (WiFi)</th>
+                    <th style={{ minWidth: 130 }}>30 kg mechanical scale</th>
+                    <th style={{ minWidth: 160 }}>Delivery plastic basket (780*500*430)</th>
                     <th>ប្រាក់កក់ឧបករណ៍</th>
                     <th>ឯកសារ</th>
                   </tr>
@@ -2555,7 +2687,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                 <tbody>
                   {recentContracts.length === 0 ? (
                     <tr>
-                      <td colSpan={7} style={{ textAlign: "center", color: "var(--muted)" }}>
+                      <td colSpan={10} style={{ textAlign: "center", color: "var(--muted)" }}>
                         មិនទាន់មានប្រវត្តិកិច្ចសន្យាទេ
                       </td>
                     </tr>
@@ -2574,6 +2706,42 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                           <span className={`badge ${c.template_type === "NEW" ? "badge-new" : "badge-old"}`}>
                             {c.template_type}
                           </span>
+                        </td>
+                        <td style={{ textAlign: "center" }}>
+                          {c.eq_printer ? (
+                            <span
+                              className="badge"
+                              style={{ background: "#dcfce7", color: "#166534", fontWeight: 600 }}
+                            >
+                              ✓ មាន ($150)
+                            </span>
+                          ) : (
+                            <span style={{ color: "#94a3b8" }}>—</span>
+                          )}
+                        </td>
+                        <td style={{ textAlign: "center" }}>
+                          {c.eq_scale ? (
+                            <span
+                              className="badge"
+                              style={{ background: "#dcfce7", color: "#166534", fontWeight: 600 }}
+                            >
+                              ✓ មាន ($65)
+                            </span>
+                          ) : (
+                            <span style={{ color: "#94a3b8" }}>—</span>
+                          )}
+                        </td>
+                        <td style={{ textAlign: "center" }}>
+                          {c.eq_basket ? (
+                            <span
+                              className="badge"
+                              style={{ background: "#dcfce7", color: "#166534", fontWeight: 600 }}
+                            >
+                              ✓ មាន ($35)
+                            </span>
+                          ) : (
+                            <span style={{ color: "#94a3b8" }}>—</span>
+                          )}
                         </td>
                         <td>${c.eq_deposit_total}</td>
                         <td>

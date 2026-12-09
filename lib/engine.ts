@@ -39,6 +39,7 @@ const OLD_COMPANY_DOTS: Record<string, string> = {
 export interface PreparedContext {
   template_type: "NEW" | "OLD";
   lang: "kh" | "en";
+  signer_type: "BRANCH_DIRECTOR" | "VICE_DIRECTOR";
   digit_style: DigitStyle;
   date_info: ReturnType<typeof formatContractDate>;
   eq_printer_bool: boolean;
@@ -69,8 +70,12 @@ export function buildTemplateContext(
   const parsedDate = parseDateParts(payload.contract_date);
   const pad = (n: number, len = 2) => String(n).padStart(len, "0");
 
-  const directorBody = directorBodyName(branch);
-  const directorLatin = branch.director_latin.trim();
+  const signerType: "BRANCH_DIRECTOR" | "VICE_DIRECTOR" =
+    payload.signer_type === "VICE_DIRECTOR" ? "VICE_DIRECTOR" : "BRANCH_DIRECTOR";
+  const isViceDirector = signerType === "VICE_DIRECTOR";
+  const viceName = (payload.vice_director_name || "Nguyen Hoang Trung").trim();
+  const directorBody = isViceDirector ? viceName : directorBodyName(branch);
+  const directorLatin = isViceDirector ? viceName : branch.director_latin.trim();
   const branchProvinceKh = branch.province_kh.trim();
   const branchProvinceEn = KHMER_TO_ENGLISH_PROVINCE[branchProvinceKh] || branchProvinceKh;
 
@@ -162,8 +167,10 @@ export function buildTemplateContext(
     month: isEn ? pad(parsedDate.m) : dateInfo.month,
     year: isEn ? pad(parsedDate.y, 4) : dateInfo.year,
     director_body_name: directorBody,
-    branch_province_kh: branchProvinceKh,
-    branch_province_en: branchProvinceEn,
+    director_title_kh: isViceDirector ? "អគ្គនាយករង" : "នាយកសាខា",
+    director_title_en: isViceDirector ? "Vice General Director" : "Branch Director",
+    branch_province_kh: isViceDirector ? "" : branchProvinceKh,
+    branch_province_en: isViceDirector ? "" : branchProvinceEn,
     director_latin: directorLatin,
     agent_title_kh: agentTitleKh,
     agent_title_en: agentTitleEn,
@@ -191,6 +198,7 @@ export function buildTemplateContext(
   return {
     template_type: templateType,
     lang,
+    signer_type: signerType,
     digit_style: digitStyle,
     date_info: dateInfo,
     eq_printer_bool: eqPrinterBool,
@@ -230,7 +238,25 @@ export function renderDocxBuffer(prepared: PreparedContext): Buffer {
   });
 
   doc.render(prepared.context);
-  return doc.getZip().generate({ type: "nodebuffer", compression: "DEFLATE" });
+  const outZip = doc.getZip();
+  if (prepared.signer_type === "VICE_DIRECTOR") {
+    const docXmlFile = outZip.file("word/document.xml");
+    if (docXmlFile) {
+      let xml = docXmlFile.asText();
+      if (prepared.lang === "en") {
+        xml = xml
+          .replace(/Branch Director of\s+/g, "Vice General Director")
+          .replace(/Branch Director of/g, "Vice General Director")
+          .replace(/Branch Director/g, "Vice General Director");
+      } else {
+        xml = xml
+          .replace(/នាយកសាខា\s+/g, "អគ្គនាយករង")
+          .replace(/នាយកសាខា/g, "អគ្គនាយករង");
+      }
+      outZip.file("word/document.xml", xml);
+    }
+  }
+  return outZip.generate({ type: "nodebuffer", compression: "DEFLATE" });
 }
 
 const execFileAsync = promisify(execFile);

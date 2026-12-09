@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { gazetteerData, findMatchingItem, type VillageItem } from "@/lib/gazetteer";
+import { gazetteerData, resolveGazetteerAddress, type VillageItem } from "@/lib/gazetteer";
 
 type AddressStep = "province" | "district" | "commune" | "village";
 
@@ -72,7 +72,11 @@ export default function AddressCascadePicker({
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const matchedProvince = findMatchingItem(PROVINCES_LIST, province) || "";
+  const resolved = useMemo(
+    () => resolveGazetteerAddress({ province, district, commune, village }),
+    [province, district, commune, village]
+  );
+  const matchedProvince = resolved.province;
   const availableDistricts = useMemo(
     () =>
       matchedProvince
@@ -80,7 +84,7 @@ export default function AddressCascadePicker({
         : [],
     [matchedProvince]
   );
-  const matchedDistrict = findMatchingItem(availableDistricts, district) || "";
+  const matchedDistrict = resolved.district;
   const availableCommunes = useMemo(
     () =>
       matchedProvince && matchedDistrict
@@ -90,7 +94,7 @@ export default function AddressCascadePicker({
         : [],
     [matchedProvince, matchedDistrict]
   );
-  const matchedCommune = findMatchingItem(availableCommunes, commune) || "";
+  const matchedCommune = resolved.commune;
   const availableVillages: VillageItem[] = useMemo(
     () =>
       matchedProvince && matchedDistrict && matchedCommune
@@ -100,11 +104,7 @@ export default function AddressCascadePicker({
         : [],
     [matchedProvince, matchedDistrict, matchedCommune]
   );
-  const matchedVillage =
-    findMatchingItem(
-      availableVillages.map((v) => v.val),
-      village
-    ) || "";
+  const matchedVillage = resolved.village;
 
   // Lock background scroll while sheet/modal is open & handle Escape key
   useEffect(() => {
@@ -358,7 +358,7 @@ export default function AddressCascadePicker({
           <label>Village</label>
           <button
             type="button"
-            className={`addr-trigger ${matchedVillage ? "has-value" : ""} ${
+            className={`addr-trigger ${matchedVillage || village ? "has-value" : ""} ${
               !matchedCommune ? "is-muted" : ""
             }`}
             onClick={() => openAtStep("village")}
@@ -366,6 +366,8 @@ export default function AddressCascadePicker({
             <span className="addr-trigger-text">
               {matchedVillage
                 ? villageObj?.label || matchedVillage
+                : village
+                ? village
                 : matchedCommune
                 ? "-- ជ្រើសរើស Village --"
                 : "-- សូមជ្រើសរើសឃុំជាមុន --"}

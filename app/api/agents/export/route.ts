@@ -35,6 +35,7 @@ export async function GET(req: NextRequest) {
     "bank_account_name",
     "bank_account_no",
     "branch_code",
+    "sign_date",
   ];
 
   let csvContent = "\uFEFF" + fieldnames.join(",") + "\n";

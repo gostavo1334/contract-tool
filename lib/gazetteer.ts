@@ -84,6 +84,179 @@ export function findMatchingItem(items: string[], query: string): string | null 
   return null;
 }
 
+function normLatinPlace(s: string): string {
+  return (s || "")
+    .toLowerCase()
+    .replace(/[\u1780-\u17FF]+/g, " ")
+    .replace(/\b(province|municipality|capital|city|district|khan|krong|srok|commune|sangkat|khum|village|phum)\b/g, " ")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function extractKhmerPart(s: string): string {
+  const m = (s || "").match(/[\u1780-\u17FF][\u1780-\u17FF\s\u200B0-9០-៩]*/g);
+  return m ? m.join(" ").trim() : "";
+}
+
+function levenshteinSimilarity(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const m = a.length;
+  const n = b.length;
+  const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const temp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = temp;
+    }
+  }
+  return 1 - dp[n] / Math.max(m, n);
+}
+
+function matchGazetteerEntry(
+  entries: Array<{ key: string; en: string }>,
+  rawQuery: string,
+  minSimilarity = 0.72
+): string | null {
+  if (!rawQuery || !rawQuery.trim()) return null;
+  const qClean = rawQuery.trim();
+  const keys = entries.map((e) => e.key);
+
+  // 1. Try Khmer exact / fuzzy match
+  const khPart = extractKhmerPart(qClean);
+  if (khPart) {
+    const khMatch = findMatchingItem(keys, khPart) || findFuzzyGazetteerKey(keys, khPart);
+    if (khMatch) return khMatch;
+  }
+
+  // 2. Try Latin normalized exact match
+  const qEn = normLatinPlace(qClean);
+  if (!qEn) return null;
+
+  for (const e of entries) {
+    const enNorm = normLatinPlace(e.en);
+    if (enNorm && enNorm === qEn) return e.key;
+  }
+
+  // 3. Try Latin substring match (prefer closest length)
+  let bestSub: { key: string; diff: number } | null = null;
+  for (const e of entries) {
+    const enNorm = normLatinPlace(e.en);
+    if (enNorm && (enNorm.includes(qEn) || qEn.includes(enNorm))) {
+      const diff = Math.abs(enNorm.length - qEn.length);
+      if (!bestSub || diff < bestSub.diff) {
+        bestSub = { key: e.key, diff };
+      }
+    }
+  }
+  if (bestSub) return bestSub.key;
+
+  // 4. Try fuzzy Levenshtein similarity (handles romanization differences like Mangkul Bourei vs Mongkol Borei)
+  let bestSim = { key: "", score: 0 };
+  for (const e of entries) {
+    const enNorm = normLatinPlace(e.en);
+    if (!enNorm) continue;
+    const score = levenshteinSimilarity(qEn, enNorm);
+    if (score > bestSim.score) {
+      bestSim = { key: e.key, score };
+    }
+  }
+  if (bestSim.score >= minSimilarity) return bestSim.key;
+
+  return null;
+}
+
+export interface ResolvedGazetteerAddress {
+  province: string;
+  district: string;
+  commune: string;
+  village: string;
+  house_no: string;
+  street: string;
+}
+
+/**
+ * Resolves Khmer or English/Latin address fields (and/or address_full) into canonical
+ * Khmer gazetteer keys so AddressCascadePicker auto-populates accurately.
+ */
+export function resolveGazetteerAddress(input: AddressInput): ResolvedGazetteerAddress {
+  let house_no = (input.house_no || "").trim();
+  let street = (input.street || "").trim();
+  let rawVillage = (input.village || "").trim();
+  let rawCommune = (input.commune || "").trim();
+  let rawDistrict = (input.district || "").trim();
+  let rawProvince = (input.province || "").trim();
+  const full = (input.address_full || "").trim();
+
+  // Fill missing parts from address_full if available
+  if (full && (!rawProvince || !rawDistrict || !rawCommune || !rawVillage)) {
+    const parsedKh = parseKhmerAddressTokens(full);
+    if (!house_no && parsedKh.house_no) house_no = parsedKh.house_no;
+    if (!street && parsedKh.street) street = parsedKh.street;
+    if (!rawVillage && parsedKh.village) rawVillage = parsedKh.village;
+    if (!rawCommune && parsedKh.commune) rawCommune = parsedKh.commune;
+    if (!rawDistrict && parsedKh.district) rawDistrict = parsedKh.district;
+    if (!rawProvince && parsedKh.province) rawProvince = parsedKh.province;
+
+    // Also handle comma-separated English address: "Village, Commune, District, Province"
+    if (!rawProvince && full.includes(",")) {
+      const parts = full.split(",").map((p) => p.trim()).filter(Boolean);
+      if (parts.length >= 2) {
+        if (!rawProvince) rawProvince = parts[parts.length - 1];
+        if (!rawDistrict && parts.length >= 2) rawDistrict = parts[parts.length - 2];
+        if (!rawCommune && parts.length >= 3) rawCommune = parts[parts.length - 3];
+        if (!rawVillage && parts.length >= 4) rawVillage = parts[parts.length - 4];
+      }
+    }
+  }
+
+  const provEntries = Object.entries(gazetteerData).map(([key, val]) => ({
+    key,
+    en: val.en || "",
+  }));
+  const matchedProvince = matchGazetteerEntry(provEntries, rawProvince, 0.72) || "";
+
+  let matchedDistrict = "";
+  if (matchedProvince && rawDistrict) {
+    const distEntries = Object.entries(gazetteerData[matchedProvince]?.districts || {}).map(
+      ([key, val]) => ({ key, en: val.en || "" })
+    );
+    matchedDistrict = matchGazetteerEntry(distEntries, rawDistrict, 0.68) || "";
+  }
+
+  let matchedCommune = "";
+  if (matchedProvince && matchedDistrict && rawCommune) {
+    const commEntries = Object.entries(
+      gazetteerData[matchedProvince]?.districts?.[matchedDistrict]?.communes || {}
+    ).map(([key, val]) => ({ key, en: val.en || "" }));
+    matchedCommune = matchGazetteerEntry(commEntries, rawCommune, 0.72) || "";
+  }
+
+  let matchedVillage = "";
+  if (matchedProvince && matchedDistrict && matchedCommune && rawVillage) {
+    const villages =
+      gazetteerData[matchedProvince]?.districts?.[matchedDistrict]?.communes?.[matchedCommune]
+        ?.villages || [];
+    const vilEntries = villages.map((v) => {
+      const m = v.label.match(/\(([^)]+)\)/);
+      return { key: v.val, en: m ? m[1].trim() : "" };
+    });
+    matchedVillage = matchGazetteerEntry(vilEntries, rawVillage, 0.74) || "";
+  }
+
+  return {
+    province: matchedProvince,
+    district: matchedDistrict,
+    commune: matchedCommune,
+    village: matchedVillage,
+    house_no,
+    street,
+  };
+}
+
 export interface AddressInput {
   house_no?: string;
   street?: string;
