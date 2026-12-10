@@ -18,6 +18,7 @@ import {
   normalizeAddress,
 } from "./termination";
 import { convertDocxToPdf } from "./engine";
+import { getTemplateBuffer } from "./cache";
 
 const TEMPLATES_DIR = path.join(process.cwd(), "templates");
 
@@ -89,8 +90,7 @@ function getTemplatePath(filename: string): string {
 }
 
 function renderSingleDocx(templateFilename: string, data: Record<string, any>): Buffer {
-  const tplPath = getTemplatePath(templateFilename);
-  const content = fs.readFileSync(tplPath);
+  const content = getTemplateBuffer(templateFilename);
   const zip = new PizZip(content);
   const doc = new Docxtemplater(zip, {
     paragraphLoop: true,

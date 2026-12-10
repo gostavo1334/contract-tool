@@ -3,6 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { toLatinDigits } from "@/lib/khmer";
 import { getSessionUser, resolveUserBranch } from "@/lib/auth";
 import { fetchAgentsPage } from "@/lib/server-data";
+import { invalidateAgentsCache } from "@/lib/data";
 
 export async function GET(req: NextRequest) {
   const session = await getSessionUser();
@@ -102,6 +103,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    await invalidateAgentsCache();
     const page = await fetchAgentsPage(userBranch, { offset: 0, limit: 100 });
     return NextResponse.json({ agent: resultData, agents: page.agents, total: page.total, hasMore: page.hasMore });
   } catch (err: any) {
@@ -153,5 +155,6 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ detail: error.message }, { status: 400 });
   }
 
+  await invalidateAgentsCache();
   return NextResponse.json({ status: "ok", id });
 }

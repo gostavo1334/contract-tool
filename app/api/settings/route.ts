@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getSessionUser, resolveUserBranch } from "@/lib/auth";
+import { getRawSettingsMap, invalidateSettingsCache } from "@/lib/data";
 
 export async function POST(req: NextRequest) {
   const session = await getSessionUser();
@@ -21,11 +22,8 @@ export async function POST(req: NextRequest) {
       updates.push(supabase.from("settings").upsert({ key: "old_digit_style", value: body.old_digit_style }));
     }
     await Promise.all(updates);
-    const { data } = await supabase.from("settings").select("*");
-    const map: Record<string, string> = {};
-    for (const r of data || []) {
-      map[r.key] = r.value;
-    }
+    await invalidateSettingsCache();
+    const map = await getRawSettingsMap();
     return NextResponse.json(map);
   } catch (err: any) {
     return NextResponse.json({ detail: err.message }, { status: 400 });

@@ -1,35 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { Branch, ContractRecord } from "@/lib/shared";
 import { getSessionUser, resolveUserBranch } from "@/lib/auth";
+import { getBranchesWithNextNo, invalidateBranchesCache } from "@/lib/data";
 
 export async function GET() {
-  const [branchesRes, contractsRes] = await Promise.all([
-    supabase.from("branches").select("*").order("code", { ascending: true }),
-    supabase.from("contracts").select("contract_no, branch_code"),
-  ]);
-
-  const contracts = (contractsRes.data || []) as ContractRecord[];
-  const branches = ((branchesRes.data || []) as any[]).map((b) => {
-    const code = b.code.toUpperCase();
-    let maxHist = 0;
-    for (const c of contracts) {
-      const cno = (c.contract_no || "").toUpperCase();
-      if (cno.startsWith(code)) {
-        const numPart = parseInt(cno.slice(code.length), 10);
-        if (!isNaN(numPart) && numPart > maxHist) {
-          maxHist = numPart;
-        }
-      }
-    }
-    const nextNum = Math.max(b.next_seq || 1, maxHist + 1);
-    return {
-      ...b,
-      next_contract_no: `${code}${String(nextNum).padStart(3, "0")}`,
-    };
-  });
-
-  return NextResponse.json(branches);
+  try {
+    const branches = await getBranchesWithNextNo();
+    return NextResponse.json(branches);
+  } catch (err: any) {
+    return NextResponse.json({ detail: err.message }, { status: 500 });
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -62,6 +42,7 @@ export async function POST(req: NextRequest) {
     if (error) {
       return NextResponse.json({ detail: error.message }, { status: 400 });
     }
+    await invalidateBranchesCache();
     return NextResponse.json(data);
   } catch (err: any) {
     return NextResponse.json({ detail: err.message }, { status: 500 });

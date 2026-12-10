@@ -1,6 +1,8 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import { supabase } from "./supabase";
+import { CACHE_KEYS, CACHE_TTL, cacheDel, cacheGetOrSet } from "./cache";
+import { getBranchByCode } from "./data/branches";
 
 export const SESSION_COOKIE_NAME = "mf_auth_session";
 const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
@@ -98,40 +100,46 @@ export async function getSessionUser(): Promise<SessionUser | null> {
 }
 
 export async function getOrInitAuthUsers(): Promise<StoredUser[]> {
-  const { data } = await supabase
-    .from("settings")
-    .select("value")
-    .eq("key", "auth_users")
-    .maybeSingle();
+  return cacheGetOrSet<StoredUser[]>(
+    CACHE_KEYS.authUsers,
+    CACHE_TTL.AUTH_USERS,
+    async () => {
+      const { data } = await supabase
+        .from("settings")
+        .select("value")
+        .eq("key", "auth_users")
+        .maybeSingle();
 
-  let parsed: unknown = data?.value;
-  if (typeof parsed === "string") {
-    try {
-      parsed = JSON.parse(parsed);
-    } catch {
-      parsed = null;
+      let parsed: unknown = data?.value;
+      if (typeof parsed === "string") {
+        try {
+          parsed = JSON.parse(parsed);
+        } catch {
+          parsed = null;
+        }
+      }
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed as StoredUser[];
+      }
+
+      // Seed default admin account if none exists yet
+      const defaultAdmin: StoredUser = {
+        username: process.env.AUTH_ADMIN_USER || "admin",
+        displayName: "Administrator",
+        role: "admin",
+        branchCode: null,
+        passwordHash: hashPassword(process.env.AUTH_ADMIN_PASS || "Abcapple20191@"),
+        createdAt: new Date().toISOString(),
+      };
+
+      await supabase.from("settings").upsert({
+        key: "auth_users",
+        value: [defaultAdmin],
+      });
+
+      return [defaultAdmin];
     }
-  }
-  if (Array.isArray(parsed) && parsed.length > 0) {
-    return parsed as StoredUser[];
-  }
-
-  // Seed default admin account if none exists yet
-  const defaultAdmin: StoredUser = {
-    username: process.env.AUTH_ADMIN_USER || "admin",
-    displayName: "Administrator",
-    role: "admin",
-    branchCode: null,
-    passwordHash: hashPassword(process.env.AUTH_ADMIN_PASS || "Abcapple20191@"),
-    createdAt: new Date().toISOString(),
-  };
-
-  await supabase.from("settings").upsert({
-    key: "auth_users",
-    value: [defaultAdmin],
-  });
-
-  return [defaultAdmin];
+  );
 }
 
 export async function saveAuthUsers(users: StoredUser[]): Promise<void> {
@@ -139,6 +147,7 @@ export async function saveAuthUsers(users: StoredUser[]): Promise<void> {
     key: "auth_users",
     value: users,
   });
+  await cacheDel(CACHE_KEYS.authUsers, CACHE_KEYS.settingsAll);
 }
 
 export async function resolveUserBranch(user: { username: string; role: string; branchCode?: string | null }): Promise<string | null> {
@@ -148,12 +157,7 @@ export async function resolveUserBranch(user: { username: string; role: string; 
   // If username matches a branch code (case-insensitive) e.g. "mona", "bat", "PNPA"
   const clean = (user.username || "").trim().toUpperCase();
   if (clean && clean !== "ADMIN" && clean !== (process.env.AUTH_ADMIN_USER || "admin").toUpperCase()) {
-    const { data: branch } = await supabase
-      .from("branches")
-      .select("code")
-      .eq("code", clean)
-      .maybeSingle();
-
+    const branch = await getBranchByCode(clean);
     if (branch && branch.code) {
       return branch.code.toUpperCase();
     }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabase } from "@/lib/supabase";
+import { getBranchByCode, getRawSettingsMap } from "@/lib/data";
 import { buildTemplateContext, renderDocxBuffer, convertDocxToPdf } from "@/lib/engine";
 import { ContractFormPayload, Branch } from "@/lib/shared";
 
@@ -23,27 +23,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ detail: errors.join(" | ") }, { status: 400 });
     }
 
-    const { data: branchData, error: branchErr } = await supabase
-      .from("branches")
-      .select("*")
-      .eq("code", payload.branch_code.toUpperCase())
-      .single();
+    const [branch, settingsMap] = await Promise.all([
+      getBranchByCode(payload.branch_code),
+      getRawSettingsMap(),
+    ]);
 
-    if (branchErr || !branchData) {
+    if (!branch) {
       return NextResponse.json({ detail: `រកមិនឃើញសាខា '${payload.branch_code}' ទេ។` }, { status: 400 });
     }
-
-    const branch = branchData as Branch;
-    const { data: settingsData } = await supabase.from("settings").select("*");
-    const settingsMap: Record<string, any> = {};
-    for (const s of settingsData || []) settingsMap[s.key] = s.value;
 
     const preparedKh = buildTemplateContext({ ...payload, lang: "kh" }, branch, settingsMap);
     const preparedEn = buildTemplateContext({ ...payload, lang: "en" }, branch, settingsMap);
     const docxBufKh = renderDocxBuffer(preparedKh);
     const docxBufEn = renderDocxBuffer(preparedEn);
-    const pdfBufKh = await convertDocxToPdf(docxBufKh);
-    const pdfBufEn = await convertDocxToPdf(docxBufEn);
+    const [pdfBufKh, pdfBufEn] = await Promise.all([
+      convertDocxToPdf(docxBufKh),
+      convertDocxToPdf(docxBufEn),
+    ]);
 
     const docxBase64Kh = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${docxBufKh.toString("base64")}`;
     const docxBase64En = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${docxBufEn.toString("base64")}`;

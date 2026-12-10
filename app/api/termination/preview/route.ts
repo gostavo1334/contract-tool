@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabase } from "@/lib/supabase";
+import { getBranchByCode } from "@/lib/data";
 import {
   TerminationFormPayload,
   calculateTerminationFinancials,
@@ -14,13 +14,9 @@ export async function POST(req: NextRequest) {
   try {
     const rawPayload: TerminationFormPayload = await req.json();
 
-    const { data: branchData } = await supabase
-      .from("branches")
-      .select("*")
-      .eq("code", (rawPayload.branch_code || "PNPA").toUpperCase())
-      .maybeSingle();
+    const branchData = await getBranchByCode(rawPayload.branch_code || "PNPA");
 
-    const branch = (branchData as Branch) || {
+    const branch = branchData || {
       code: rawPayload.branch_code || "PNPA",
       province_kh: "ភ្នំពេញ",
       director_kh: "",

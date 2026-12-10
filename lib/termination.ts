@@ -76,7 +76,7 @@ export interface TerminationFormPayload {
   account_no: string;
 
   // Financial fields
-  base_security_deposit: number; // default 250.00
+  base_security_deposit: number; // default 50.00
 
   // Equipment Handover Status
   printer_issued: boolean;

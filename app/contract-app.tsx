@@ -882,20 +882,25 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     });
   };
 
+  const generateInFlightRef = useRef(false);
+
   const handleGenerate = async (target: "both" | "pdf" = "both") => {
+    if (generateInFlightRef.current) return;
     if (!nameKh.trim() || !idNumber.trim() || !phone.trim() || !addressFull.trim()) {
       showStatus("សូមបំពេញ ឈ្មោះខ្មែរ, លេខអត្តសញ្ញាណប័ណ្ណ, លេខទូរស័ព្ទ និង អាសយដ្ឋានពេញលេញ ជាមុនសិន។", true);
       return;
     }
     const isPdfTarget = target === "pdf";
 
+    generateInFlightRef.current = true;
     setGenerateLoading(true);
-    setGenerateStage(isPdfTarget ? "កំពុងបង្កើតកិច្ចសន្យា..." : "");
+    setGenerateStage("កំពុងបង្កើតកិច្ចសន្យា...");
     try {
       const payload = {
         ...collectPayload(),
         need_pdf: isPdfTarget,
         pdf_lang: "both",
+        client_zip: true,
       };
       const res = await fetch("/api/contracts/generate", {
         method: "POST",
@@ -915,19 +920,49 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
         setRecentContracts((prev) => [data.contract, ...prev]);
       }
 
-      // Revoke previous blob URLs and store new ready-to-download links
+      setGenerateStage("កំពុងរៀបចំឯកសារទាញយក...");
+
+      // Revoke previous blob URLs
       if (generatedFiles) {
         [generatedFiles.khUrl, generatedFiles.enUrl, generatedFiles.zipUrl].forEach((u) => {
           if (u && u.startsWith("blob:")) URL.revokeObjectURL(u);
         });
       }
+
+      const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+      const khName = data.docx_filename_kh || "contract_KH.docx";
+      const enName = data.docx_filename_en || "contract_EN.docx";
+      const zipName = data.zip_filename || "contracts_KH_EN.zip";
+
+      // Decode each DOCX base64 once and reuse bytes for both individual links and client-side ZIP
+      const khBytes = data.docx_base64_kh ? dataUriToBytes(data.docx_base64_kh) : null;
+      const enBytes = data.docx_base64_en ? dataUriToBytes(data.docx_base64_en) : null;
+      const khUrl = khBytes ? URL.createObjectURL(new Blob([khBytes.buffer as ArrayBuffer], { type: DOCX_MIME })) : "";
+      const enUrl = enBytes ? URL.createObjectURL(new Blob([enBytes.buffer as ArrayBuffer], { type: DOCX_MIME })) : "";
+
+      let zipUrl = "";
+      if (data.zip_base64) {
+        zipUrl = dataUriToBlobUrl(data.zip_base64);
+      } else if (khBytes || enBytes) {
+        const PizZip = (await import("pizzip")).default;
+        const zip = new PizZip();
+        if (khBytes) zip.file(khName, khBytes);
+        if (enBytes) zip.file(enName, enBytes);
+        const zipBlob = zip.generate({
+          type: "blob",
+          mimeType: "application/zip",
+          compression: "STORE",
+        }) as Blob;
+        zipUrl = URL.createObjectURL(zipBlob);
+      }
+
       const nextFiles = {
-        khUrl: data.docx_base64_kh ? dataUriToBlobUrl(data.docx_base64_kh) : "",
-        khName: data.docx_filename_kh || "contract_KH.docx",
-        enUrl: data.docx_base64_en ? dataUriToBlobUrl(data.docx_base64_en) : "",
-        enName: data.docx_filename_en || "contract_EN.docx",
-        zipUrl: data.zip_base64 ? dataUriToBlobUrl(data.zip_base64) : "",
-        zipName: data.zip_filename || "contracts_KH_EN.zip",
+        khUrl,
+        khName,
+        enUrl,
+        enName,
+        zipUrl,
+        zipName,
       };
       setGeneratedFiles(nextFiles);
 
@@ -946,6 +981,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     } catch (err: any) {
       showStatus("កំហុស៖ " + (err?.message || "Unknown error"), true);
     } finally {
+      generateInFlightRef.current = false;
       setGenerateLoading(false);
       setGenerateStage("");
     }

@@ -4,6 +4,7 @@ import { getSessionUser, resolveUserBranch } from "@/lib/auth";
 import { Branch } from "@/lib/shared";
 import { TerminationFormPayload } from "@/lib/termination";
 import { generateTerminationDocuments } from "@/lib/termination-engine";
+import { getBranchByCode, invalidateContractsCache } from "@/lib/data";
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,13 +17,9 @@ export async function POST(req: NextRequest) {
       payload.branch_code = userBranch;
     }
 
-    const { data: branchData, error: branchErr } = await supabase
-      .from("branches")
-      .select("*")
-      .eq("code", (payload.branch_code || "PNPA").toUpperCase())
-      .maybeSingle();
+    const branchData = await getBranchByCode(payload.branch_code || "PNPA");
 
-    const branch: Branch = (branchData as Branch) || {
+    const branch: Branch = branchData || {
       code: payload.branch_code || "PNPA",
       province_kh: "ភ្នំពេញ",
       director_kh: "",
@@ -105,6 +102,7 @@ export async function POST(req: NextRequest) {
         created_at: new Date().toISOString(),
       };
       await supabase.from("contracts").insert(contractRecordPayload);
+      await invalidateContractsCache();
     } catch (dbErr) {
       console.warn("Database history record warning:", dbErr);
     }

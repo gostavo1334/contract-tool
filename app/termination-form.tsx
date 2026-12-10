@@ -48,6 +48,26 @@ function formatDateToDDMMYYYY(raw?: string | null): string {
   return trimmed;
 }
 
+function formatAutoSlashDate(raw: string, prev: string): string {
+  const digits = raw.replace(/\D/g, "").slice(0, 8);
+  const isDeleting = raw.length < prev.length;
+
+  if (digits.length === 0) return "";
+  if (digits.length === 1) return digits;
+  if (digits.length === 2) {
+    return isDeleting ? digits : `${digits}/`;
+  }
+  if (digits.length === 3) {
+    return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  }
+  if (digits.length === 4) {
+    return isDeleting
+      ? `${digits.slice(0, 2)}/${digits.slice(2)}`
+      : `${digits.slice(0, 2)}/${digits.slice(2)}/`;
+  }
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
 function findOriginalContractDate(
   records: (ContractRecord & { payload?: any })[],
   ag: Agent
@@ -176,7 +196,7 @@ export default function TerminationForm({
   const [accountNo, setAccountNo] = useState<string>("");
 
   // Step 3: Financial fields & Equipment Handover
-  const [baseSecurityDeposit, setBaseSecurityDeposit] = useState<number | string>(250);
+  const [baseSecurityDeposit, setBaseSecurityDeposit] = useState<number | string>(50);
 
   const [printerIssued, setPrinterIssued] = useState<boolean>(true);
   const [printerCondition, setPrinterCondition] = useState<ToolCondition>("NEW");
@@ -732,7 +752,7 @@ export default function TerminationForm({
             </div>
 
             {reason === "Other (specify)" && (
-              <div className="form-group" style={{ marginBottom: 14 }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
                 <label>Specify reason (បញ្ជាក់មូលហេតុផ្សេងទៀត)</label>
                 <input
                   type="text"
@@ -742,24 +762,6 @@ export default function TerminationForm({
                 />
               </div>
             )}
-
-            {/* Who signs the refund agreement */}
-            <div className="form-group" style={{ marginBottom: 12 }}>
-              <label>Who signs the refund agreement (អ្នកចុះហត្ថលេខា Docs 03, 04, 05)</label>
-              <div className="term-signer-toggle">
-                <button
-                  type="button"
-                  className="term-signer-btn active"
-                >
-                  Branch Director
-                </button>
-              </div>
-            </div>
-
-            <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)" }}>
-              The Termination Agreement (Doc 02) is always signed by the Branch Director (
-              <strong>{currentBranch.director_latin || currentBranch.director_kh}</strong>).
-            </p>
           </div>
 
           {/* Card 3: Photo ID Upload (Exported as PDF) */}
@@ -938,9 +940,11 @@ export default function TerminationForm({
                 <label>ថ្ងៃចេញប័ណ្ណ (ID Issue Date)</label>
                 <input
                   type="text"
+                  inputMode="numeric"
+                  maxLength={10}
                   placeholder="DD/MM/YYYY"
                   value={idDate}
-                  onChange={(e) => setIdDate(e.target.value)}
+                  onChange={(e) => setIdDate(formatAutoSlashDate(e.target.value, idDate))}
                 />
               </div>
 

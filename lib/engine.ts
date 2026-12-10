@@ -5,6 +5,7 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import PizZip from "pizzip";
 import Docxtemplater from "docxtemplater";
+import { getTemplateBuffer } from "./cache";
 import {
   formatContractDate,
   parseDateParts,
@@ -225,10 +226,7 @@ export function renderDocxBuffer(prepared: PreparedContext): Buffer {
         : "old_agreement_template.docx";
   }
 
-  const primaryPath = path.join(process.cwd(), "templates", tplName);
-  const fallbackPath = path.join(process.cwd(), "web", "templates", tplName);
-  const tplPath = fs.existsSync(primaryPath) ? primaryPath : fallbackPath;
-  const content = fs.readFileSync(tplPath);
+  const content = getTemplateBuffer(tplName);
   const zip = new PizZip(content);
 
   const doc = new Docxtemplater(zip, {
@@ -256,7 +254,11 @@ export function renderDocxBuffer(prepared: PreparedContext): Buffer {
       outZip.file("word/document.xml", xml);
     }
   }
-  return outZip.generate({ type: "nodebuffer", compression: "DEFLATE" });
+  return outZip.generate({
+    type: "nodebuffer",
+    compression: "DEFLATE",
+    compressionOptions: { level: 1 },
+  });
 }
 
 const execFileAsync = promisify(execFile);

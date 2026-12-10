@@ -1,16 +1,28 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import PizZip from "pizzip";
 import { supabase } from "@/lib/supabase";
 import { buildTemplateContext, renderDocxBuffer, convertDocxToPdf } from "@/lib/engine";
 import { ContractFormPayload, Branch } from "@/lib/shared";
 import { toLatinDigits } from "@/lib/khmer";
 import { getSessionUser, resolveUserBranch } from "@/lib/auth";
+import {
+  getRawBranches,
+  getRawSettingsMap,
+  invalidateAgentsCache,
+  invalidateBranchesCache,
+  invalidateContractsCache,
+} from "@/lib/data";
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getSessionUser();
+    const [session, body, allBranches, settingsMap] = await Promise.all([
+      getSessionUser(),
+      req.json(),
+      getRawBranches(),
+      getRawSettingsMap(),
+    ]);
+
     const userBranch = session ? await resolveUserBranch(session) : null;
-    const body = await req.json();
     const payload: ContractFormPayload = body;
     if (userBranch) {
       payload.branch_code = userBranch;
@@ -18,37 +30,33 @@ export async function POST(req: NextRequest) {
     const needPdf = Boolean(body.need_pdf);
     const pdfLang: "kh" | "en" | "both" =
       body.pdf_lang === "kh" || body.pdf_lang === "en" ? body.pdf_lang : "both";
+    const clientZip = Boolean(body.client_zip);
 
-    const { data: branchData, error: branchErr } = await supabase
-      .from("branches")
-      .select("*")
-      .eq("code", payload.branch_code.toUpperCase())
-      .single();
+    const requestedBranchCode = (payload.branch_code || "").trim().toUpperCase();
+    const branch = allBranches.find((b) => b.code.toUpperCase() === requestedBranchCode);
 
-    if (branchErr || !branchData) {
-      return NextResponse.json({ detail: `រកមិនឃើញសាខា '${payload.branch_code}' ទេ។` }, { status: 400 });
+    if (!branch) {
+      return NextResponse.json(
+        { detail: `រកមិនឃើញសាខា '${payload.branch_code}' ទេ។` },
+        { status: 400 }
+      );
     }
 
-    const branch = branchData as Branch;
-    const { data: settingsData } = await supabase.from("settings").select("*");
-    const settingsMap: Record<string, any> = {};
-    for (const s of settingsData || []) settingsMap[s.key] = s.value;
-
-    // Render Khmer contract
+    // Build contexts & render DOCX buffers (templates are cached in memory)
     const preparedKh = buildTemplateContext({ ...payload, lang: "kh" }, branch, settingsMap);
-    const docxBufKh = renderDocxBuffer(preparedKh);
-    const pdfBufKh =
-      needPdf && (pdfLang === "kh" || pdfLang === "both")
-        ? await convertDocxToPdf(docxBufKh)
-        : null;
-
-    // Render English contract
     const preparedEn = buildTemplateContext({ ...payload, lang: "en" }, branch, settingsMap);
+    const docxBufKh = renderDocxBuffer(preparedKh);
     const docxBufEn = renderDocxBuffer(preparedEn);
-    const pdfBufEn =
+
+    // Run optional PDF conversions in parallel
+    const [pdfBufKh, pdfBufEn] = await Promise.all([
+      needPdf && (pdfLang === "kh" || pdfLang === "both")
+        ? convertDocxToPdf(docxBufKh)
+        : Promise.resolve(null),
       needPdf && (pdfLang === "en" || pdfLang === "both")
-        ? await convertDocxToPdf(docxBufEn)
-        : null;
+        ? convertDocxToPdf(docxBufEn)
+        : Promise.resolve(null),
+    ]);
 
     const contractNo = preparedKh.context.contract_no;
     const latinSlug = (preparedKh.context.agent_name_latin || "Agent").replace(/[^A-Za-z0-9]+/g, "_");
@@ -57,36 +65,48 @@ export async function POST(req: NextRequest) {
     const pdfFilenameKh = `${preparedKh.template_type}_${contractNo}_${latinSlug}_KH.pdf`;
     const docxFilenameEn = `${preparedEn.template_type}_${contractNo}_${latinSlug}_EN.docx`;
     const pdfFilenameEn = `${preparedEn.template_type}_${contractNo}_${latinSlug}_EN.pdf`;
+    const zipFilename = `${preparedKh.template_type}_${contractNo}_${latinSlug}_KH_EN.zip`;
 
-    // Upload both to Supabase Storage if bucket exists
-    let docxPath = docxFilenameKh;
-    let pdfPath = pdfBufKh ? pdfFilenameKh : "";
-    try {
-      await supabase.storage.from("contracts").upload(docxFilenameKh, docxBufKh, {
-        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        upsert: true,
-      });
-      await supabase.storage.from("contracts").upload(docxFilenameEn, docxBufEn, {
-        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        upsert: true,
-      });
-      if (pdfBufKh) {
-        await supabase.storage.from("contracts").upload(pdfFilenameKh, pdfBufKh, {
-          contentType: "application/pdf",
-          upsert: true,
-        });
+    const docxPath = docxFilenameKh;
+    const pdfPath = pdfBufKh ? pdfFilenameKh : "";
+
+    // Upload files to Supabase Storage in the background after sending the response
+    after(async () => {
+      try {
+        const uploads: Promise<unknown>[] = [
+          supabase.storage.from("contracts").upload(docxFilenameKh, docxBufKh, {
+            contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            upsert: true,
+          }),
+          supabase.storage.from("contracts").upload(docxFilenameEn, docxBufEn, {
+            contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            upsert: true,
+          }),
+        ];
+        if (pdfBufKh) {
+          uploads.push(
+            supabase.storage.from("contracts").upload(pdfFilenameKh, pdfBufKh, {
+              contentType: "application/pdf",
+              upsert: true,
+            })
+          );
+        }
+        if (pdfBufEn) {
+          uploads.push(
+            supabase.storage.from("contracts").upload(pdfFilenameEn, pdfBufEn, {
+              contentType: "application/pdf",
+              upsert: true,
+            })
+          );
+        }
+        await Promise.allSettled(uploads);
+      } catch (storageErr) {
+        console.warn("Storage upload warning:", storageErr);
       }
-      if (pdfBufEn) {
-        await supabase.storage.from("contracts").upload(pdfFilenameEn, pdfBufEn, {
-          contentType: "application/pdf",
-          upsert: true,
-        });
-      }
-    } catch (storageErr) {
-      console.warn("Storage upload warning:", storageErr);
-    }
+    });
 
     // Save/update agent in database
+    const nowIso = new Date().toISOString();
     const agentPayload: any = {
       agent_code: contractNo,
       branch_code: branch.code,
@@ -113,7 +133,7 @@ export async function POST(req: NextRequest) {
       company_reg_date: payload.company_reg_date,
       company_tax_no: payload.company_tax_no,
       company_address: payload.company_address,
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
     };
 
     let savedAgent: any = null;
@@ -126,7 +146,12 @@ export async function POST(req: NextRequest) {
       if (!existingById?.sign_date) {
         agentPayload.sign_date = preparedKh.date_info.ddmmyyyy;
       }
-      const { data } = await supabase.from("agents").update(agentPayload).eq("id", payload.agent_id).select().single();
+      const { data } = await supabase
+        .from("agents")
+        .update(agentPayload)
+        .eq("id", payload.agent_id)
+        .select()
+        .single();
       savedAgent = data;
     } else {
       const { data: existCode } = await supabase
@@ -138,17 +163,22 @@ export async function POST(req: NextRequest) {
         if (!existCode.sign_date) {
           agentPayload.sign_date = preparedKh.date_info.ddmmyyyy;
         }
-        const { data } = await supabase.from("agents").update(agentPayload).eq("id", existCode.id).select().single();
+        const { data } = await supabase
+          .from("agents")
+          .update(agentPayload)
+          .eq("id", existCode.id)
+          .select()
+          .single();
         savedAgent = data;
       } else {
         agentPayload.sign_date = preparedKh.date_info.ddmmyyyy;
-        agentPayload.created_at = new Date().toISOString();
+        agentPayload.created_at = nowIso;
         const { data } = await supabase.from("agents").insert(agentPayload).select().single();
         savedAgent = data;
       }
     }
 
-    // Record contract history
+    // Record contract history & advance branch sequence in parallel
     const contractPayload = {
       contract_no: contractNo,
       contract_date: preparedKh.date_info.ddmmyyyy,
@@ -167,45 +197,74 @@ export async function POST(req: NextRequest) {
       docx_path: docxPath,
       pdf_path: pdfPath,
       payload: payload,
-      created_at: new Date().toISOString(),
+      created_at: nowIso,
     };
 
-    const { data: contractRecord } = await supabase.from("contracts").insert(contractPayload).select().single();
-
-    // Advance next_seq if contractNo matches branch prefix
-    try {
-      const cnoNorm = toLatinDigits(contractNo).toUpperCase();
-      if (cnoNorm.startsWith(branch.code)) {
-        const suffix = cnoNorm.slice(branch.code.length);
-        const match = suffix.match(/^(\d+)/);
-        if (match) {
-          const usedSeq = parseInt(match[1], 10);
-          await supabase.rpc("bump_branch_seq", { p_code: branch.code, p_next: usedSeq + 1 });
-        }
+    let bumpedNextSeq: number | null = null;
+    const cnoNorm = toLatinDigits(contractNo).toUpperCase();
+    if (cnoNorm.startsWith(branch.code.toUpperCase())) {
+      const suffix = cnoNorm.slice(branch.code.length);
+      const match = suffix.match(/^(\d+)/);
+      if (match) {
+        const usedSeq = parseInt(match[1], 10);
+        bumpedNextSeq = Math.max(branch.next_seq || 1, usedSeq + 1);
       }
-    } catch (seqErr) {
-      console.warn("bump_branch_seq warning:", seqErr);
     }
+
+    const [contractInsertRes] = await Promise.all([
+      supabase.from("contracts").insert(contractPayload).select().single(),
+      bumpedNextSeq !== null
+        ? Promise.resolve(
+            supabase.rpc("bump_branch_seq", { p_code: branch.code, p_next: bumpedNextSeq })
+          ).catch((seqErr) => {
+            console.warn("bump_branch_seq warning:", seqErr);
+          })
+        : Promise.resolve(),
+    ]);
+
+    const contractRecord = contractInsertRes.data;
+
+    // Invalidate Redis/memory caches (fast O(1) ops)
+    await Promise.all([
+      invalidateAgentsCache(),
+      invalidateContractsCache(),
+      invalidateBranchesCache(),
+    ]);
+
+    // Compute updated branch list locally (avoids an extra Supabase roundtrip)
+    const updatedBranches: Branch[] = allBranches.map((b) => {
+      if (b.code.toUpperCase() === branch.code.toUpperCase() && bumpedNextSeq !== null) {
+        const nextSeq = Math.max(b.next_seq || 1, bumpedNextSeq);
+        return {
+          ...b,
+          next_seq: nextSeq,
+          next_contract_no: `${b.code.toUpperCase()}${String(nextSeq).padStart(3, "0")}`,
+        };
+      }
+      return b;
+    });
 
     const docxBase64Kh = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${docxBufKh.toString("base64")}`;
     const pdfBase64Kh = pdfBufKh ? `data:application/pdf;base64,${pdfBufKh.toString("base64")}` : null;
     const docxBase64En = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${docxBufEn.toString("base64")}`;
     const pdfBase64En = pdfBufEn ? `data:application/pdf;base64,${pdfBufEn.toString("base64")}` : null;
 
-    const zip = new PizZip();
-    zip.file(docxFilenameKh, docxBufKh);
-    zip.file(docxFilenameEn, docxBufEn);
-    const zipBuf = zip.generate({ type: "nodebuffer" });
-    const zipFilename = `${preparedKh.template_type}_${contractNo}_${latinSlug}_KH_EN.zip`;
-    const zipBase64 = `data:application/zip;base64,${zipBuf.toString("base64")}`;
-
-    const { data: updatedBranches } = await supabase.from("branches").select("*").order("code", { ascending: true });
+    // When the client builds the ZIP locally (`client_zip: true`), skip sending
+    // ~33MB of duplicate base64 (`zip_base64`, `docx_base64`, `pdf_base64`).
+    let zipBase64: string | null = null;
+    if (!clientZip) {
+      const zip = new PizZip();
+      zip.file(docxFilenameKh, docxBufKh);
+      zip.file(docxFilenameEn, docxBufEn);
+      const zipBuf = zip.generate({ type: "nodebuffer", compression: "STORE" });
+      zipBase64 = `data:application/zip;base64,${zipBuf.toString("base64")}`;
+    }
 
     return NextResponse.json({
       status: "ok",
       agent: savedAgent,
       contract: contractRecord,
-      branches: updatedBranches || [],
+      branches: updatedBranches,
       docx_base64_kh: docxBase64Kh,
       docx_filename_kh: docxFilenameKh,
       pdf_base64_kh: pdfBase64Kh,
@@ -216,11 +275,15 @@ export async function POST(req: NextRequest) {
       pdf_filename_en: pdfFilenameEn,
       zip_base64: zipBase64,
       zip_filename: zipFilename,
-      // Default compatibility keys
-      docx_base64: docxBase64Kh,
-      docx_filename: docxFilenameKh,
-      pdf_base64: pdfBase64Kh,
-      pdf_filename: pdfFilenameKh,
+      // Keep compatibility keys only for legacy callers that don't set client_zip
+      ...(clientZip
+        ? {}
+        : {
+            docx_base64: docxBase64Kh,
+            docx_filename: docxFilenameKh,
+            pdf_base64: pdfBase64Kh,
+            pdf_filename: pdfFilenameKh,
+          }),
       context: preparedKh.context,
       context_kh: preparedKh.context,
       context_en: preparedEn.context,

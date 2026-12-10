@@ -10,8 +10,15 @@ export async function GET(req: NextRequest) {
   const nameLatin = nameKh ? transliterateKhmerToLatin(nameKh) : "";
   const dateInfo = formatContractDate(dateStr, templateType);
 
-  return NextResponse.json({
-    name_latin: nameLatin,
-    date_info: dateInfo,
-  });
+  return NextResponse.json(
+    {
+      name_latin: nameLatin,
+      date_info: dateInfo,
+    },
+    {
+      headers: {
+        "Cache-Control": "public, max-age=86400, s-maxage=86400",
+      },
+    }
+  );
 }
