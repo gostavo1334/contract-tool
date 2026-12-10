@@ -18,6 +18,7 @@ import { composeKhmerAddress } from "@/lib/khmer";
 import { resolveGazetteerAddress } from "@/lib/gazetteer";
 import AddressCascadePicker from "./address-picker";
 import TerminationForm from "./termination-form";
+import SecurityLogsTab from "./security-logs-tab";
 
 interface AuthUser {
   username: string;
@@ -1244,7 +1245,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
         if (Array.isArray(b) && b.length > 0) setBranches(b);
       })
       .catch(() => {});
-    if (["branches", "agents", "history", "settings"].includes(activeTab)) {
+    if (["branches", "agents", "history", "settings", "security"].includes(activeTab)) {
       setActiveTab("home");
     }
     showStatus("លោកអ្នកបានចាកចេញពីគណនីរួចរាល់។");
@@ -1357,6 +1358,14 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                     onClick={() => setActiveTab("settings")}
                   >
                     ការកំណត់ &amp; Tags
+                  </button>
+                )}
+                {currentUser.role === "admin" && !currentUser.branchCode && (
+                  <button
+                    className={`nav-btn ${activeTab === "security" ? "active" : ""}`}
+                    onClick={() => setActiveTab("security")}
+                  >
+                    សុវត្ថិភាព (Security)
                   </button>
                 )}
               </>
@@ -3037,6 +3046,11 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
               </div>
             </div>
           </div>
+        )}
+
+        {/* 7. ADMIN SECURITY LOGS VIEW */}
+        {currentUser && currentUser.role === "admin" && !currentUser.branchCode && activeTab === "security" && (
+          <SecurityLogsTab onToast={showStatus} />
         )}
       </div>
 
