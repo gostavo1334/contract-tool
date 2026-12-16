@@ -141,12 +141,15 @@ function matchGazetteerEntry(
     if (enNorm && enNorm === qEn) return e.key;
   }
 
-  // 3. Try Latin substring match (prefer closest length)
+  // 3. Try Latin substring match (prefer closest length, guard against short false-positives like "ou" in "kilou")
   let bestSub: { key: string; diff: number } | null = null;
   for (const e of entries) {
     const enNorm = normLatinPlace(e.en);
     if (enNorm && (enNorm.includes(qEn) || qEn.includes(enNorm))) {
-      const diff = Math.abs(enNorm.length - qEn.length);
+      const minLen = Math.min(enNorm.length, qEn.length);
+      const maxLen = Math.max(enNorm.length, qEn.length);
+      if (minLen < 4 || minLen / maxLen < 0.8) continue;
+      const diff = maxLen - minLen;
       if (!bestSub || diff < bestSub.diff) {
         bestSub = { key: e.key, diff };
       }
@@ -303,6 +306,29 @@ export function composeEnglishAddress(input: AddressInput): string {
     if (!commune) commune = parsed.commune;
     if (!district) district = parsed.district;
     if (!province) province = parsed.province;
+
+    if ((!province || !district || !commune || !village) && address_full.includes(",")) {
+      const parts = address_full
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const remaining: string[] = [];
+      for (const p of parts) {
+        if (!house_no && /^(house|no\.?|#)/i.test(p)) house_no = p.replace(/^house\s*(no\.?)?\s*/i, "").trim();
+        else if (!street && /^(street|st\.?)/i.test(p)) street = p.replace(/^(street|st\.?)\s*/i, "").trim();
+        else if (!village && /\b(village|phum)\b/i.test(p)) village = p;
+        else if (!commune && /\b(commune|sangkat|khum)\b/i.test(p)) commune = p;
+        else if (!district && /\b(district|khan|krong|municipality|srok)\b/i.test(p)) district = p;
+        else if (!province && (/\b(province|capital)\b/i.test(p) || /^phnom\s*penh$/i.test(p))) province = p;
+        else remaining.push(p);
+      }
+      if (remaining.length >= 2) {
+        if (!province) province = remaining.pop();
+        if (!district && remaining.length > 0) district = remaining.pop();
+        if (!commune && remaining.length > 0) commune = remaining.pop();
+        if (!village && remaining.length > 0) village = remaining.pop();
+      }
+    }
   }
 
   let provEn = "";
@@ -312,88 +338,120 @@ export function composeEnglishAddress(input: AddressInput): string {
 
   // 1. Province resolution
   let provObj: ProvinceItem | null = null;
-  if (province) {
-    const pKey = findFuzzyGazetteerKey(Object.keys(gazetteerData), province);
-    if (pKey) {
+  let matchedProvKey = "";
+  if (province && province.trim()) {
+    const provEntries = Object.entries(gazetteerData).map(([key, val]) => ({
+      key,
+      en: val.en || "",
+    }));
+    const pKey = matchGazetteerEntry(provEntries, province, 0.72);
+    if (pKey && gazetteerData[pKey]) {
+      matchedProvKey = pKey;
       provObj = gazetteerData[pKey];
       provEn = provObj.en === "Phnom Penh" ? "Phnom Penh" : `${provObj.en} Province`;
     } else {
-      for (const p of Object.values(gazetteerData)) {
-        if (p.en.toLowerCase() === province.toLowerCase()) {
-          provObj = p;
-          provEn = p.en === "Phnom Penh" ? "Phnom Penh" : `${p.en} Province`;
-          break;
-        }
+      const pClean = stripAddressPrefix(province);
+      if (/^phnom\s*penh$/i.test(pClean)) {
+        provEn = "Phnom Penh";
+      } else if (/\b(province|municipality|capital|city)\b/i.test(pClean)) {
+        provEn = pClean;
+      } else if (pClean) {
+        provEn = `${pClean} Province`;
       }
-      if (!provEn) provEn = `${province} Province`;
     }
   }
 
-  // 2. District resolution
+  const isPhnomPenh =
+    provObj?.en === "Phnom Penh" ||
+    matchedProvKey === "ភ្នំពេញ" ||
+    /^phnom\s*penh$/i.test(stripAddressPrefix(province || ""));
+
+  // 2. District / Khan / Krong resolution
   let distObj: DistrictItem | null = null;
-  if (provObj && district) {
-    const dKey = findFuzzyGazetteerKey(Object.keys(provObj.districts), district);
-    if (dKey) {
-      distObj = provObj.districts[dKey];
-      if (dKey.startsWith("ក្រុង")) distEn = `${distObj.en} Municipality`;
-      else if (dKey.startsWith("ខណ្ឌ")) distEn = `Khan ${distObj.en}`;
-      else distEn = `${distObj.en} District`;
-    } else {
-      for (const [k, d] of Object.entries(provObj.districts)) {
-        if (d.en.toLowerCase() === district.toLowerCase()) {
-          distObj = d;
-          if (k.startsWith("ក្រុង")) distEn = `${d.en} Municipality`;
-          else if (k.startsWith("ខណ្ឌ")) distEn = `Khan ${d.en}`;
-          else distEn = `${d.en} District`;
-          break;
-        }
+  let matchedDistKey = "";
+  if (district && district.trim()) {
+    if (provObj) {
+      const distEntries = Object.entries(provObj.districts || {}).map(([key, val]) => ({
+        key,
+        en: val.en || "",
+      }));
+      const dKey = matchGazetteerEntry(distEntries, district, 0.68);
+      if (dKey && provObj.districts[dKey]) {
+        matchedDistKey = dKey;
+        distObj = provObj.districts[dKey];
+        if (dKey.startsWith("ក្រុង")) distEn = `${distObj.en} Municipality`;
+        else if (dKey.startsWith("ខណ្ឌ")) distEn = `Khan ${distObj.en}`;
+        else distEn = `${distObj.en} District`;
       }
-      if (!distEn) distEn = `${district} District`;
+    }
+    if (!distEn) {
+      const dTrim = district.trim();
+      const dClean = stripAddressPrefix(dTrim);
+      if (/\b(district|khan|krong|municipality|srok)\b/i.test(dClean)) {
+        distEn = dClean;
+      } else if (dClean) {
+        if (dTrim.startsWith("ក្រុង")) distEn = `${dClean} Municipality`;
+        else if (dTrim.startsWith("ខណ្ឌ") || isPhnomPenh) distEn = `Khan ${dClean}`;
+        else distEn = `${dClean} District`;
+      }
     }
   }
 
-  // 3. Commune resolution
+  const isUrbanDistrict =
+    matchedDistKey.startsWith("ក្រុង") ||
+    matchedDistKey.startsWith("ខណ្ឌ") ||
+    isPhnomPenh;
+
+  // 3. Commune / Sangkat resolution
   let commObj: CommuneItem | null = null;
-  if (distObj && commune) {
-    const cKey = findFuzzyGazetteerKey(Object.keys(distObj.communes), commune);
-    if (cKey) {
-      commObj = distObj.communes[cKey];
-      if (cKey.startsWith("សង្កាត់")) commEn = `Sangkat ${commObj.en}`;
-      else commEn = `${commObj.en} Commune`;
-    } else {
-      for (const [k, c] of Object.entries(distObj.communes)) {
-        if (c.en.toLowerCase() === commune.toLowerCase()) {
-          commObj = c;
-          if (k.startsWith("សង្កាត់")) commEn = `Sangkat ${c.en}`;
-          else commEn = `${c.en} Commune`;
-          break;
-        }
+  if (commune && commune.trim()) {
+    if (distObj) {
+      const commEntries = Object.entries(distObj.communes || {}).map(([key, val]) => ({
+        key,
+        en: val.en || "",
+      }));
+      const cKey = matchGazetteerEntry(commEntries, commune, 0.72);
+      if (cKey && distObj.communes[cKey]) {
+        commObj = distObj.communes[cKey];
+        if (cKey.startsWith("សង្កាត់")) commEn = `Sangkat ${commObj.en}`;
+        else commEn = `${commObj.en} Commune`;
       }
-      if (!commEn) commEn = `${commune} Commune`;
+    }
+    if (!commEn) {
+      const cTrim = commune.trim();
+      const cClean = stripAddressPrefix(cTrim);
+      if (/\b(commune|sangkat|khum)\b/i.test(cClean)) {
+        commEn = cClean;
+      } else if (cClean) {
+        if (cTrim.startsWith("សង្កាត់") || isUrbanDistrict) commEn = `Sangkat ${cClean}`;
+        else commEn = `${cClean} Commune`;
+      }
     }
   }
 
   // 4. Village resolution
-  if (commObj && village) {
-    const vClean = stripAddressPrefix(village);
-    for (const v of commObj.villages) {
-      const match = v.label.match(/\(([^)]+)\)/);
-      const en = match ? match[1].trim() : "";
-      if (
-        v.val === village ||
-        stripAddressPrefix(v.val) === vClean ||
-        findFuzzyGazetteerKey([v.val], village) ||
-        (en && en.toLowerCase() === vClean.toLowerCase())
-      ) {
-        villEn = `${en || vClean} Village`;
-        break;
+  if (village && village.trim()) {
+    const formatVillage = (name: string): string => {
+      const cleaned = stripAddressPrefix(name);
+      if (!cleaned) return "";
+      if (/\b(village|phum)\b/i.test(cleaned)) return cleaned;
+      return `${cleaned} Village`;
+    };
+
+    if (commObj) {
+      const vilEntries = (commObj.villages || []).map((v) => {
+        const m = v.label.match(/\(([^)]+)\)/);
+        return { key: v.val, en: m ? m[1].trim() : "" };
+      });
+      const vKey = matchGazetteerEntry(vilEntries, village, 0.74);
+      if (vKey) {
+        const matched = vilEntries.find((v) => v.key === vKey);
+        villEn = formatVillage(matched?.en || vKey);
       }
     }
-    if (!villEn && vClean) {
-      villEn = `${vClean} Village`;
+    if (!villEn) {
+      villEn = formatVillage(village);
     }
-  } else if (village) {
-    villEn = `${stripAddressPrefix(village)} Village`;
   }
 
   const out: string[] = [];
