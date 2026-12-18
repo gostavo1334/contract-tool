@@ -338,7 +338,7 @@ export async function generateTerminationDocuments(
   const partyARepOther = `Mr. ${signerName}, ${signerTitle}`;
 
   const agentTitle = payload.agent_title || "Mr.";
-  const handoverDate = (payload.handover_date || payload.termination_date || "").trim();
+  const handoverDate = (payload.handover_date || payload.contract_date || payload.termination_date || "").trim();
   const terminationReasonText = (payload.termination_reason || "Agent voluntarily resigns").trim();
 
   // 4. Build Document 02 Context (Termination Agreement)

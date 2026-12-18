@@ -173,7 +173,7 @@ export default function TerminationForm({
   );
   const [terminationDate, setTerminationDate] = useState<string>(today || "");
   const [contractDate, setContractDate] = useState<string>("");
-  const [handoverDate, setHandoverDate] = useState<string>(today || "");
+  const [handoverDate, setHandoverDate] = useState<string>("");
   const [reason, setReason] = useState<string>("Agent voluntarily resigns");
   const [customReason, setCustomReason] = useState<string>("");
   const [idCardPhotos, setIdCardPhotos] = useState<TerminationPhotoItem[]>([]);
@@ -347,6 +347,7 @@ export default function TerminationForm({
     const agentSignDate = formatDateToDDMMYYYY(ag.sign_date);
     if (agentSignDate) {
       setContractDate(agentSignDate);
+      setHandoverDate(agentSignDate);
       return;
     }
 
@@ -354,9 +355,8 @@ export default function TerminationForm({
     const localDate =
       findOriginalContractDate(contracts as any[], ag) ||
       formatDateToDDMMYYYY(ag.created_at);
-    if (localDate) {
-      setContractDate(localDate);
-    }
+    setContractDate(localDate || "");
+    setHandoverDate(localDate || "");
 
     // 3) Remote lookup from /api/contracts for full history match
     try {
@@ -370,6 +370,7 @@ export default function TerminationForm({
           const remoteDate = findOriginalContractDate(rows, ag);
           if (remoteDate) {
             setContractDate(remoteDate);
+            setHandoverDate(remoteDate);
           }
         }
       }
@@ -425,7 +426,7 @@ export default function TerminationForm({
       branch_code: branchCode,
       termination_date: terminationDate,
       contract_date: contractDate,
-      handover_date: handoverDate || terminationDate,
+      handover_date: handoverDate || contractDate,
       termination_reason: resolvedReason,
       id_card_photos: idCardPhotos,
       signer: "BRANCH_DIRECTOR",
@@ -731,7 +732,11 @@ export default function TerminationForm({
                   type="text"
                   placeholder="DD/MM/YYYY"
                   value={contractDate}
-                  onChange={(e) => setContractDate(e.target.value)}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setContractDate(nextDate);
+                    setHandoverDate(nextDate);
+                  }}
                 />
               </div>
             </div>
@@ -1809,7 +1814,7 @@ export default function TerminationForm({
               <span className="term-review-label">
                 Tool Handover Date (ថ្ងៃប្រគល់ទទួលឧបករណ៍)
               </span>
-              <span className="term-review-value">{handoverDate || terminationDate || "-"}</span>
+              <span className="term-review-value">{handoverDate || contractDate || "-"}</span>
             </div>
 
             <div className="table-wrap" style={{ marginBottom: 16 }}>
