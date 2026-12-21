@@ -15,6 +15,7 @@ export const CACHE_KEYS = {
   branchesAll: "mfe:branches:all",
   settingsAll: "mfe:settings:all",
   authUsers: "mfe:auth:users",
+  activeSession: (username: string) => `mfe:auth:session:${username.trim().toLowerCase()}`,
   version: (namespace: string) => `mfe:ver:${namespace}`,
   contractsRecent: (ver: number, branch: string | null, limit: number) =>
     `mfe:contracts:v${ver}:recent:${branch || "ALL"}:${limit}`,

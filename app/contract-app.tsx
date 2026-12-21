@@ -1243,8 +1243,10 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
   useEffect(() => {
     if (!currentUser?.exp) return;
     const msUntilExpiry = currentUser.exp * 1000 - Date.now();
-    const expireSession = () => {
-      fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    const clearLocalSession = (message: string, callLogout: boolean) => {
+      if (callLogout) {
+        fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+      }
       setCurrentUser(null);
       setAuthUsers([]);
       setRecentContracts([]);
@@ -1259,7 +1261,11 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
           ? "home"
           : prev
       );
-      showStatus(
+      showStatus(message, true);
+    };
+
+    const expireSession = () => {
+      clearLocalSession(
         "សម័យចូលប្រព័ន្ធបានផុតកំណត់ សូមចូលប្រព័ន្ធម្តងទៀត។ (Session expired — please log in again.)",
         true
       );
@@ -1270,8 +1276,45 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
       return;
     }
 
+    const verifyActiveSession = async () => {
+      try {
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data.user) {
+          if (data.reason === "replaced") {
+            clearLocalSession(
+              "គណនីនេះត្រូវបានចូលប្រើប្រាស់ពីឧបករណ៍ផ្សេងទៀត។ សម័យរបស់អ្នកត្រូវបានបិទ។ (Signed in on another device — your session has ended.)",
+              false
+            );
+          } else {
+            clearLocalSession(
+              "សម័យចូលប្រព័ន្ធបានផុតកំណត់ សូមចូលប្រព័ន្ធម្តងទៀត។ (Session expired — please log in again.)",
+              false
+            );
+          }
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    };
+
     const timer = window.setTimeout(expireSession, msUntilExpiry);
-    return () => window.clearTimeout(timer);
+    const pollInterval = window.setInterval(verifyActiveSession, 30_000);
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        verifyActiveSession();
+      }
+    };
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(pollInterval);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+    };
   }, [currentUser?.exp]);
 
   const handleLogout = async () => {

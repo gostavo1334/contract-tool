@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSessionUser, SESSION_COOKIE_NAME } from "@/lib/auth";
+import { getSessionUser, revokeActiveSession, SESSION_COOKIE_NAME } from "@/lib/auth";
 import { extractClientMetadata, logSecurityEvent } from "@/lib/security";
 
 export async function POST(req: NextRequest) {
   const session = await getSessionUser();
   if (session) {
+    await revokeActiveSession(session.username, session.sid);
     const meta = extractClientMetadata(req);
     await logSecurityEvent({
       eventType: "logout",

@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import { supabase } from "./supabase";
-import { CACHE_KEYS, CACHE_TTL, cacheDel, cacheGetOrSet } from "./cache";
+import { CACHE_KEYS, CACHE_TTL, cacheDel, cacheGet, cacheGetOrSet, cacheSet } from "./cache";
 import { getBranchByCode } from "./data/branches";
 
 export const SESSION_COOKIE_NAME = "mf_auth_session";
@@ -12,6 +12,7 @@ export interface SessionUser {
   displayName: string;
   role: "admin" | "staff";
   branchCode?: string | null;
+  sid?: string;
   exp: number;
 }
 
@@ -62,6 +63,33 @@ export function signSession(user: Omit<SessionUser, "exp">): string {
   return `${encoded}.${sig}`;
 }
 
+/**
+ * Creates a single active session for the given user (invalidating any previous
+ * device/browser session for the same username) with a 2-hour TTL.
+ */
+export async function createActiveSession(
+  user: Omit<SessionUser, "exp" | "sid">
+): Promise<{ token: string; sid: string; exp: number }> {
+  const sid = crypto.randomBytes(16).toString("hex");
+  const exp = Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SEC;
+  await cacheSet(CACHE_KEYS.activeSession(user.username), sid, SESSION_MAX_AGE_SEC);
+  const token = signSession({ ...user, sid });
+  return { token, sid, exp };
+}
+
+/**
+ * Revokes the active session in Redis only if the caller's `sid` matches the
+ * currently stored active session (so a kicked-out device never revokes a newer login).
+ */
+export async function revokeActiveSession(username: string, sid?: string): Promise<void> {
+  if (!username || !sid) return;
+  const key = CACHE_KEYS.activeSession(username);
+  const activeSid = await cacheGet<string>(key);
+  if (activeSid && activeSid === sid) {
+    await cacheDel(key);
+  }
+}
+
 export function verifySession(token: string | undefined): SessionUser | null {
   if (!token) return null;
   const parts = token.split(".");
@@ -89,14 +117,35 @@ export function verifySession(token: string | undefined): SessionUser | null {
   }
 }
 
-export async function getSessionUser(): Promise<SessionUser | null> {
+export async function getSessionStatus(): Promise<{
+  user: SessionUser | null;
+  reason: "ok" | "none" | "expired" | "replaced";
+}> {
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-    return verifySession(token);
+    if (!token) return { user: null, reason: "none" };
+
+    const parsed = verifySession(token);
+    if (!parsed) return { user: null, reason: "expired" };
+
+    const activeSid = await cacheGet<string>(CACHE_KEYS.activeSession(parsed.username));
+    if (!parsed.sid || !activeSid) {
+      return { user: null, reason: "expired" };
+    }
+    if (activeSid !== parsed.sid) {
+      return { user: null, reason: "replaced" };
+    }
+
+    return { user: parsed, reason: "ok" };
   } catch {
-    return null;
+    return { user: null, reason: "none" };
   }
+}
+
+export async function getSessionUser(): Promise<SessionUser | null> {
+  const { user } = await getSessionStatus();
+  return user;
 }
 
 export async function getOrInitAuthUsers(): Promise<StoredUser[]> {

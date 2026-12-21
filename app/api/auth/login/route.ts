@@ -2,7 +2,7 @@ import { after, NextRequest, NextResponse } from "next/server";
 import {
   getOrInitAuthUsers,
   verifyPassword,
-  signSession,
+  createActiveSession,
   resolveUserBranch,
   SESSION_COOKIE_NAME,
   SESSION_MAX_AGE_SEC,
@@ -166,8 +166,7 @@ export async function POST(req: NextRequest) {
       });
     });
 
-    const token = signSession(sessionPayload);
-    const exp = Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SEC;
+    const { token, exp } = await createActiveSession(sessionPayload);
     const res = NextResponse.json({
       status: "ok",
       user: {
