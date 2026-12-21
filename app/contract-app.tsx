@@ -18,6 +18,7 @@ import { composeKhmerAddress } from "@/lib/khmer";
 import { resolveGazetteerAddress } from "@/lib/gazetteer";
 import AddressCascadePicker from "./address-picker";
 import TerminationForm from "./termination-form";
+import WithdrawEquipmentForm from "./withdraw-equipment-form";
 import SecurityLogsTab from "./security-logs-tab";
 
 interface AuthUser {
@@ -41,6 +42,7 @@ interface InitialData {
     displayName: string;
     role: string;
     branchCode?: string | null;
+    exp?: number;
   } | null;
 }
 
@@ -56,6 +58,7 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     displayName: string;
     role: string;
     branchCode?: string | null;
+    exp?: number;
   } | null>(initialData.current_user || null);
   const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
   const [loginUsername, setLoginUsername] = useState<string>("");
@@ -145,6 +148,9 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
   const [bDirLatin, setBDirLatin] = useState<string>("");
   const [bFormat, setBFormat] = useState<"khmer" | "latin">("khmer");
   const [bSeq, setBSeq] = useState<number>(1);
+  const [bAddrEn, setBAddrEn] = useState<string>("");
+  const [bAddrKh, setBAddrKh] = useState<string>("");
+  const [bPhone, setBPhone] = useState<string>("");
 
   // Direct Agent Form
   const [agEditId, setAgEditId] = useState<number | null>(null);
@@ -1014,6 +1020,9 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
         director_latin: bDirLatin,
         body_name_format: bFormat,
         next_seq: bSeq,
+        address_en: bAddrEn,
+        address_kh: bAddrKh,
+        phone: bPhone,
       }),
     });
     if (res.ok) {
@@ -1023,6 +1032,9 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
       setBProvKh("");
       setBDirKh("");
       setBDirLatin("");
+      setBAddrEn("");
+      setBAddrKh("");
+      setBPhone("");
       showStatus("បានរក្សាទុកព័ត៌មានសាខាដោយជោគជ័យ!");
     } else {
       const err = await res.json();
@@ -1228,6 +1240,40 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     }
   };
 
+  useEffect(() => {
+    if (!currentUser?.exp) return;
+    const msUntilExpiry = currentUser.exp * 1000 - Date.now();
+    const expireSession = () => {
+      fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+      setCurrentUser(null);
+      setAuthUsers([]);
+      setRecentContracts([]);
+      setAgents([]);
+      setAgentsTotal(0);
+      setAgentsHasMore(false);
+      setSearchedAgents([]);
+      setSearchedTotal(0);
+      setSearchedHasMore(false);
+      setActiveTab((prev) =>
+        ["branches", "agents", "history", "settings", "security"].includes(prev)
+          ? "home"
+          : prev
+      );
+      showStatus(
+        "សម័យចូលប្រព័ន្ធបានផុតកំណត់ សូមចូលប្រព័ន្ធម្តងទៀត។ (Session expired — please log in again.)",
+        true
+      );
+    };
+
+    if (msUntilExpiry <= 0) {
+      expireSession();
+      return;
+    }
+
+    const timer = window.setTimeout(expireSession, msUntilExpiry);
+    return () => window.clearTimeout(timer);
+  }, [currentUser?.exp]);
+
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     setCurrentUser(null);
@@ -1431,6 +1477,11 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                 <span className="kh-label">បញ្ចប់កិច្ចសន្យាភ្នាក់ងារ</span>
                 <span className="en-label">Termination Contract (4 Docs)</span>
               </button>
+
+              <button type="button" className="big-flow-btn withdraw-flow" onClick={() => setActiveTab("withdraw")}>
+                <span className="kh-label">ដកហូតសម្ភារៈ</span>
+                <span className="en-label">Withdraw Equipment</span>
+              </button>
             </div>
           </div>
         )}
@@ -1438,6 +1489,18 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
         {/* 1.5 TERMINATION SCREEN */}
         {activeTab === "termination" && (
           <TerminationForm
+            branches={branches}
+            agents={agents}
+            contracts={recentContracts}
+            today={today}
+            currentUser={currentUser}
+            onBack={() => setActiveTab("home")}
+          />
+        )}
+
+        {/* 1.6 WITHDRAW EQUIPMENT SCREEN */}
+        {activeTab === "withdraw" && (
+          <WithdrawEquipmentForm
             branches={branches}
             agents={agents}
             contracts={recentContracts}
@@ -2330,6 +2393,33 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                   onChange={(e) => setBSeq(parseInt(e.target.value, 10) || 1)}
                 />
               </div>
+              <div className="form-group">
+                <label>អាសយដ្ឋានសាខា (Address EN)</label>
+                <input
+                  type="text"
+                  value={bAddrEn}
+                  placeholder="House No., Street, Sangkat, Khan/Municipality, Province"
+                  onChange={(e) => setBAddrEn(e.target.value)}
+                />
+              </div>
+              <div className="form-group">
+                <label>អាសយដ្ឋានសាខា (Address KH)</label>
+                <input
+                  type="text"
+                  value={bAddrKh}
+                  placeholder="ផ្ទះលេខ ផ្លូវ សង្កាត់ ក្រុង/ខណ្ឌ ខេត្ត/រាជធានី"
+                  onChange={(e) => setBAddrKh(e.target.value)}
+                />
+              </div>
+              <div className="form-group">
+                <label>លេខទូរស័ព្ទសាខា (Phone)</label>
+                <input
+                  type="text"
+                  value={bPhone}
+                  placeholder="88168168"
+                  onChange={(e) => setBPhone(e.target.value)}
+                />
+              </div>
               <div style={{ gridColumn: "1 / -1", display: "flex", gap: 10 }}>
                 <button className="btn btn-preview btn-sm" onClick={handleSaveBranch}>
                   រក្សាទុកសាខា (Save / Update Branch)
@@ -2345,6 +2435,8 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                     <th>ខេត្ត/រាជធានី (province_kh)</th>
                     <th>នាយកសាខាខ្មែរ</th>
                     <th>នាយកសាខាឡាតាំង</th>
+                    <th>អាសយដ្ឋាន (Address EN)</th>
+                    <th>ទូរស័ព្ទ (Phone)</th>
                     <th>body_name_format</th>
                     <th>លេខកិច្ចសន្យាបន្ទាប់</th>
                     <th>សកម្មភាព</th>
@@ -2359,6 +2451,10 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                       <td>{b.province_kh}</td>
                       <td>{b.director_kh || "(ទទេ)"}</td>
                       <td>{b.director_latin}</td>
+                      <td style={{ maxWidth: 260, fontSize: "0.82rem" }}>
+                        {b.address_en || "(ទទេ)"}
+                      </td>
+                      <td>{b.phone || "(ទទេ)"}</td>
                       <td>
                         <span className={`badge ${b.body_name_format === "khmer" ? "badge-new" : "badge-old"}`}>
                           {b.body_name_format}
@@ -2377,6 +2473,9 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                             setBDirLatin(b.director_latin);
                             setBFormat(b.body_name_format);
                             setBSeq(b.next_seq);
+                            setBAddrEn(b.address_en || "");
+                            setBAddrKh(b.address_kh || "");
+                            setBPhone(b.phone || "");
                           }}
                         >
                           កែប្រែ

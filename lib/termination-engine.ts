@@ -4,9 +4,16 @@ import PizZip from "pizzip";
 import Docxtemplater from "docxtemplater";
 import ExcelJS from "exceljs";
 import { jsPDF } from "jspdf";
-import { Branch, KHMER_TO_ENGLISH_PROVINCE } from "./shared";
+import {
+  Branch,
+  KHMER_TO_ENGLISH_PROVINCE,
+  getBranchShortCode,
+  getBranchContact,
+} from "./shared";
 import { toLatinAddress } from "./gazetteer";
 import {
+  ALL_TERMINATION_DOCS,
+  TerminationDocKey,
   TerminationFormPayload,
   TerminationCalculationResult,
   TerminationPhotoItem,
@@ -16,6 +23,7 @@ import {
   normalizeAgentName,
   normalizePhone,
   normalizeAddress,
+  parseTerminationDateParts,
 } from "./termination";
 import { convertDocxToPdf } from "./engine";
 import { getTemplateBuffer } from "./cache";
@@ -23,18 +31,23 @@ import { getTemplateBuffer } from "./cache";
 const TEMPLATES_DIR = path.join(process.cwd(), "templates");
 
 export interface RenderedTerminationDocs {
+  selectedDocs: TerminationDocKey[];
   calc: TerminationCalculationResult;
   normalizedPayload: TerminationFormPayload;
-  doc02Buffer: Buffer;
-  doc02Filename: string;
-  doc03Buffer: Buffer;
-  doc03Filename: string;
-  doc04Buffer: Buffer;
-  doc04Filename: string;
-  doc05Buffer: Buffer;
-  doc05Filename: string;
-  staReportBuffer: Buffer;
-  staReportFilename: string;
+  doc02Buffer?: Buffer;
+  doc02Filename?: string;
+  doc03Buffer?: Buffer;
+  doc03Filename?: string;
+  doc04Buffer?: Buffer;
+  doc04Filename?: string;
+  doc04PdfBuffer?: Buffer;
+  doc04PdfFilename?: string;
+  doc05Buffer?: Buffer;
+  doc05Filename?: string;
+  doc06Buffer?: Buffer;
+  doc06Filename?: string;
+  staReportBuffer?: Buffer;
+  staReportFilename?: string;
   idCardPdfBuffer?: Buffer;
   idCardPdfFilename?: string;
   zipBuffer: Buffer;
@@ -44,7 +57,151 @@ export interface RenderedTerminationDocs {
     doc03: Record<string, any>;
     doc04: Record<string, any>;
     doc05: Record<string, any>;
+    doc06: Record<string, any>;
   };
+}
+
+/**
+ * Fallback A4 PDF generator for Internal Assessment (Doc 04) for Voffice signing
+ * when LibreOffice / external PDF converter is unavailable.
+ */
+function generateInternalAssessmentFallbackPdf(ctx: Record<string, any>): Buffer {
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pageW = 210;
+
+  // Try to embed Metfone logo
+  try {
+    const logoPath = path.join(process.cwd(), "public", "logo.png");
+    if (fs.existsSync(logoPath)) {
+      const logoB64 = fs.readFileSync(logoPath).toString("base64");
+      doc.addImage(`data:image/png;base64,${logoB64}`, "PNG", 22, 16, 44, 14);
+    }
+  } catch {
+    // ignore logo load failure
+  }
+
+  doc.setFont("times", "bold");
+  doc.setFontSize(11);
+  doc.text("KINGDOM OF CAMBODIA", 150, 20, { align: "center" });
+  doc.text("NATION - RELIGION - KING", 150, 26, { align: "center" });
+
+  doc.setFontSize(10.5);
+  doc.text("VIETTEL (CAMBODIA) PTE. LTD.", 46, 36, { align: "center" });
+  doc.text(`METFONE ${ctx.branch_upper} BRANCH`, 46, 42, { align: "center" });
+
+  doc.setFont("times", "normal");
+  doc.setFontSize(10.5);
+  doc.text(
+    `${ctx.branch_name}, Date ${ctx.doc_day} Month ${ctx.doc_month} Year ${ctx.doc_year}`,
+    150,
+    42,
+    { align: "center" }
+  );
+
+  // Title
+  doc.setFont("times", "bold");
+  doc.setFontSize(12.5);
+  doc.text("INTERNAL ASSESSMENT OF OUTSTANDING LIABILITIES & DAMAGE", pageW / 2, 58, {
+    align: "center",
+  });
+
+  // 1. Agent Info
+  let y = 70;
+  doc.setFontSize(11);
+  doc.text("1. Agent Information:", 20, y);
+  y += 7;
+  doc.setFont("times", "normal");
+  doc.text(`•  Agent Name: ${ctx.agent_name || "-"}`, 26, y);
+  y += 6;
+  doc.text(`•  Agent Code: ${ctx.agent_code || "-"}`, 26, y);
+  y += 6;
+  const locLines = doc.splitTextToSize(`•  Location: ${ctx.reg_address || "-"}`, 160);
+  doc.text(locLines, 26, y);
+  y += locLines.length * 5.5 + 4;
+
+  // 2. Table
+  doc.setFont("times", "bold");
+  doc.text("2. Summary of Internal Department Assessments:", 20, y);
+  y += 5;
+
+  const colX = [20, 35, 112, 160, 190]; // No, Desc, Dept, Amount
+  const drawRow = (
+    topY: number,
+    rowH: number,
+    cells: string[],
+    isBold = false,
+    isHeader = false
+  ) => {
+    doc.setDrawColor(40, 40, 40);
+    doc.setLineWidth(0.25);
+    doc.rect(colX[0], topY, colX[4] - colX[0], rowH);
+    for (let i = 1; i < 4; i++) {
+      doc.line(colX[i], topY, colX[i], topY + rowH);
+    }
+    doc.setFont("times", isBold || isHeader ? "bold" : "normal");
+    doc.setFontSize(10);
+    // Col 0: center
+    doc.text(cells[0], (colX[0] + colX[1]) / 2, topY + rowH / 2 + 1.5, { align: "center" });
+    // Col 1: left or center if header
+    if (isHeader) {
+      doc.text(cells[1], (colX[1] + colX[2]) / 2, topY + rowH / 2 + 1.5, { align: "center" });
+      doc.text(cells[2], (colX[2] + colX[3]) / 2, topY + rowH / 2 + 1.5, { align: "center" });
+      doc.text(cells[3], (colX[3] + colX[4]) / 2, topY + rowH / 2 + 1.5, { align: "center" });
+    } else {
+      doc.text(cells[1], colX[1] + 2.5, topY + rowH / 2 + 1.5);
+      doc.text(cells[2], colX[2] + 2.5, topY + rowH / 2 + 1.5);
+      doc.text(cells[3], colX[4] - 2.5, topY + rowH / 2 + 1.5, { align: "right" });
+    }
+  };
+
+  drawRow(y, 11, ["No.", "Assessment Item / Description", "Assessing Department", "Amount (USD)"], true, true);
+  y += 11;
+
+  const rows = [
+    ["1", "Unpaid AR / Outstanding Sales Invoices", "Finance Department", `$ ${ctx.ass_ar}`],
+    ["2", "Inventory Loss & Shortage Value", "General Planning Dept.", `$ ${ctx.ass_inventory}`],
+    ["3", "Damaged Goods & Compensation Cost", "Operation Department", `$ ${ctx.ass_damaged}`],
+    ["4", "Contractual Breach Fines / Penalties", "Business Department", `$ ${ctx.ass_penalty}`],
+  ];
+  for (const r of rows) {
+    drawRow(y, 10, r, false, false);
+    y += 10;
+  }
+
+  // Total row
+  doc.setDrawColor(40, 40, 40);
+  doc.rect(colX[0], y, colX[4] - colX[0], 11);
+  doc.line(colX[1], y, colX[1], y + 11);
+  doc.line(colX[3], y, colX[3], y + 11);
+  doc.setFont("times", "bold");
+  doc.setFontSize(10);
+  doc.text("TOTAL", (colX[0] + colX[1]) / 2, y + 7, { align: "center" });
+  doc.text("TOTAL INTERNAL DEDUCTION CLAIM", (colX[1] + colX[3]) / 2, y + 7, { align: "center" });
+  doc.text(`$ ${ctx.ass_total}`, colX[4] - 2.5, y + 7, { align: "right" });
+  y += 19;
+
+  // Amount in words
+  doc.setFont("times", "italic");
+  doc.setFontSize(10.5);
+  const wordsLines = doc.splitTextToSize(`(Total amount in words: ${ctx.ass_total_words} USD)`, 170);
+  doc.text(wordsLines, 20, y);
+  y += wordsLines.length * 6 + 14;
+
+  // Signature block
+  doc.setFont("times", "bold");
+  doc.setFontSize(10.5);
+  doc.text("FINANCE", 42, y, { align: "center" });
+  doc.text("DEPARTMENT", 42, y + 5, { align: "center" });
+
+  doc.text("METFONE EXPRESS", 105, y, { align: "center" });
+  doc.text("CENTER", 105, y + 5, { align: "center" });
+
+  doc.text(String(ctx.signer_title_upper || "BRANCH DIRECTOR"), 168, y, { align: "center" });
+
+  doc.setFont("times", "normal");
+  doc.text(String(ctx.signer_name || ""), 168, y + 32, { align: "center" });
+
+  return Buffer.from(doc.output("arraybuffer"));
 }
 
 /**
@@ -130,8 +287,9 @@ export async function generateStaReport(
 
   sheet.mergeCells("A2:G2");
   const subCell = sheet.getCell("A2");
+  const branchShort = getBranchShortCode(branch.code);
   const reasonSuffix = payload.termination_reason ? ` | Reason: ${payload.termination_reason}` : "";
-  subCell.value = `Audit Reference: STA-${payload.agent_code} | Date: ${payload.termination_date} | Branch: ${branch.province_kh || branch.code}${reasonSuffix}`;
+  subCell.value = `Audit Reference: STA-MEC-${branchShort}-${payload.agent_code} | Date: ${payload.termination_date} | Branch: ${branch.province_kh || branch.code}${reasonSuffix}`;
   subCell.font = { name: "Arial", size: 10, italic: true };
   subCell.alignment = { horizontal: "center", vertical: "middle" };
   sheet.getRow(2).height = 20;
@@ -314,14 +472,33 @@ export async function generateTerminationDocuments(
   // 2. Calculate financials (Section 3)
   const calc = calculateTerminationFinancials(payload);
 
-  // 3. Resolve Signers (Section 2 Signer Hierarchy Logic)
-  // Document 02 is strictly signed by the Branch Director.
+  // 3. Resolve Signers, Branch details, and Date Parts
+  const isSelectiveMode =
+    Array.isArray(payload.selected_docs) && payload.selected_docs.length > 0;
+  const selectedDocs: TerminationDocKey[] = isSelectiveMode
+    ? payload.selected_docs!.filter((d): d is TerminationDocKey =>
+        ALL_TERMINATION_DOCS.includes(d as TerminationDocKey)
+      )
+    : ["doc02", "doc03", "doc04", "doc05"];
+
   const branchDirectorName = (branch.director_latin || branch.director_kh || "Branch Director").trim();
   const branchProvinceEn =
     KHMER_TO_ENGLISH_PROVINCE[(branch.province_kh || "").trim()] ||
     branch.province_kh ||
     branch.code;
   const branchUpper = branchProvinceEn.toUpperCase();
+  const branchShort = getBranchShortCode(branch.code);
+  const defaultBranchContact = getBranchContact(branch);
+  const branchAddress =
+    (branch.address_en || "").trim() ||
+    (payload.branch_address || "").trim() ||
+    defaultBranchContact.address;
+  const branchPhone =
+    (branch.phone || "").trim() ||
+    (payload.branch_phone || "").trim() ||
+    defaultBranchContact.phone;
+
+  const dateParts = parseTerminationDateParts(payload.termination_date);
   const partyARep02 = `Mr. ${branchDirectorName}, Branch Director of ${branchProvinceEn}`;
 
   // Documents 03, 04, 05 follow case parameter signer: either VGD or Branch Director
@@ -341,10 +518,28 @@ export async function generateTerminationDocuments(
   const handoverDate = (payload.handover_date || payload.contract_date || payload.termination_date || "").trim();
   const terminationReasonText = (payload.termination_reason || "Agent voluntarily resigns").trim();
 
+  // Staff who withdraws equipment (Doc 03)
+  const staffName = (payload.staff_name || "").trim() || "........................";
+  const staffPosition = (payload.staff_position || "").trim() || "........................";
+  const staffIdNo = (payload.staff_id_no || "").trim() || "........................";
+  const staffIdDate = (payload.staff_id_date || "").trim() || "........................";
+
   // 4. Build Document 02 Context (Termination Agreement)
+  // In Withdraw Equipment mode, "made on {{termination_date}}" follows Sign Date (contract_date)
+  const doc02EffectiveDate = isSelectiveMode
+    ? (payload.contract_date || "").trim() || payload.termination_date
+    : payload.termination_date;
+
   const ctx02 = {
+    branch_upper: branchUpper,
+    branch_name: branchProvinceEn,
+    branch_short: branchShort,
+    doc_day: dateParts.day,
+    doc_month: dateParts.month,
+    doc_month_name: dateParts.monthName,
+    doc_year: dateParts.year,
     agent_code: agentCode,
-    termination_date: payload.termination_date,
+    termination_date: doc02EffectiveDate,
     contract_date: payload.contract_date,
     termination_reason: terminationReasonText,
     party_a_rep: partyARep02, // strictly Branch Director
@@ -385,9 +580,57 @@ export async function generateTerminationDocuments(
     return "1";
   };
 
+  const formatGoodsStatusBox = (status?: string) => {
+    if (status === "GOOD") return "☑ Good   ☐ Not good";
+    if (status === "NOT_GOOD") return "☐ Good   ☑ Not good";
+    return "☐ Good   ☐ Not good";
+  };
+
+  const goodsCtx: Record<string, string> = {};
+  const goodsInput = Array.isArray(payload.goods_items) ? payload.goods_items : [];
+  for (let i = 1; i <= 5; i++) {
+    const row = goodsInput[i - 1];
+    goodsCtx[`goods_${i}_issued_date`] = (row?.issued_date || "").trim();
+    goodsCtx[`goods_${i}_withdraw_qty`] = (row?.withdraw_qty || "").trim();
+    goodsCtx[`goods_${i}_status_box`] = formatGoodsStatusBox(row?.status);
+  }
+
+  const otherCtx: Record<string, string> = {};
+  const otherInput = Array.isArray(payload.other_items) ? payload.other_items : [];
+  for (let i = 1; i <= 3; i++) {
+    const row = otherInput[i - 1];
+    const hasContent = Boolean(
+      (row?.name || "").trim() ||
+        (row?.unit || "").trim() ||
+        (row?.issued_date || "").trim() ||
+        (row?.withdraw_qty || "").trim()
+    );
+    otherCtx[`other_${i}_no`] = hasContent ? String(i) : "";
+    otherCtx[`other_${i}_name`] = (row?.name || "").trim();
+    otherCtx[`other_${i}_unit`] = (row?.unit || "").trim();
+    otherCtx[`other_${i}_issued_date`] = (row?.issued_date || "").trim();
+    otherCtx[`other_${i}_withdraw_qty`] = (row?.withdraw_qty || "").trim();
+    otherCtx[`other_${i}_status_box`] = formatGoodsStatusBox(row?.status);
+  }
+
+  const receivingPartySigName =
+    (payload.staff_name || "").trim() || signerName;
+
   const ctx03 = {
     branch_upper: branchUpper,
     branch_name: branchProvinceEn,
+    branch_short: branchShort,
+    branch_address: branchAddress,
+    branch_phone: branchPhone || "........................",
+    doc_day: dateParts.day,
+    doc_month: dateParts.month,
+    doc_month_name: dateParts.monthName,
+    doc_year: dateParts.year,
+    staff_name: staffName,
+    staff_position: staffPosition,
+    staff_id_no: staffIdNo,
+    staff_id_date: staffIdDate,
+    receiving_party_sig_name: receivingPartySigName,
     agent_code: agentCode,
     agent_name: agentName,
     id_no: payload.id_no,
@@ -417,6 +660,8 @@ export async function generateTerminationDocuments(
     basket_handover_qty: payload.basket_issued ? "1" : "0",
     basket_withdraw_qty: formatWithdrawQty(payload.basket_issued, payload.basket_condition),
     basket_status_box: formatStatusBox(payload.basket_issued, payload.basket_condition),
+    ...goodsCtx,
+    ...otherCtx,
     ded_tool: calc.ded_tool.toFixed(2),
   };
 
@@ -428,6 +673,11 @@ export async function generateTerminationDocuments(
 
   const ctx04 = {
     branch_upper: branchUpper,
+    branch_short: branchShort,
+    doc_day: dateParts.day,
+    doc_month: dateParts.month,
+    doc_month_name: dateParts.monthName,
+    doc_year: dateParts.year,
     agent_code: agentCode,
     agent_name: agentName,
     branch_name: branchProvinceEn,
@@ -450,6 +700,11 @@ export async function generateTerminationDocuments(
   const ctx05 = {
     branch_upper: branchUpper,
     branch_name: branchProvinceEn,
+    branch_short: branchShort,
+    doc_day: dateParts.day,
+    doc_month: dateParts.month,
+    doc_month_name: dateParts.monthName,
+    doc_year: dateParts.year,
     doc_date: payload.termination_date,
     party_a_rep: partyARepOther,
     agent_title: agentTitle,
@@ -476,45 +731,97 @@ export async function generateTerminationDocuments(
     account_no: payload.account_no,
   };
 
-  // 8. Render the 4 DOCX files
-  const doc02Buffer = renderSingleDocx("02_termination_agreement.docx", ctx02);
-  const doc03Buffer = renderSingleDocx("03_tool_withdraw.docx", ctx03);
-  const doc04Buffer = renderSingleDocx("04_internal_assessment.docx", ctx04);
-  const doc05Buffer = renderSingleDocx("05_final_settlement.docx", ctx05);
+  // 7.5 Build Document 06 Context (Statement)
+  const ctx06 = {
+    branch_upper: branchUpper,
+    branch_name: branchProvinceEn,
+    branch_short: branchShort,
+    doc_day: dateParts.day,
+    doc_month: dateParts.month,
+    doc_month_name: dateParts.monthName,
+    doc_year: dateParts.year,
+    agent_code: agentCode,
+    agent_name: agentName,
+    agent_name_upper: (agentName || "").toUpperCase(),
+    bank_name: payload.bank_name || "eMoney",
+    account_name: payload.account_name || agentName,
+    account_name_upper: (payload.account_name || agentName || "").toUpperCase(),
+    account_no: payload.account_no || "",
+    net_refund: calc.net_refund.toFixed(2),
+    net_words: calc.net_words,
+    termination_reason: terminationReasonText,
+    statement_remark: (payload.statement_remark || "").trim(),
+  };
 
+  // 8. Render ONLY the ticked documents
   const cleanSlug = (agentName || "Agent").replace(/[^A-Za-z0-9]+/g, "_");
-  const doc02Filename = `02_termination_agreement_${agentCode}_${cleanSlug}.docx`;
-  const doc03Filename = `03_tool_withdraw_${agentCode}_${cleanSlug}.docx`;
-  const doc04Filename = `04_internal_assessment_${agentCode}_${cleanSlug}.docx`;
-  const doc05Filename = `05_final_settlement_${agentCode}_${cleanSlug}.docx`;
+  const zip = new PizZip();
 
-  // 9. Generate STA Excel Report
-  const staReportBuffer = await generateStaReport(payload, calc, branch);
-  const staReportFilename = `STA_Termination_Summary_${agentCode}_${cleanSlug}.xlsx`;
+  let doc02Buffer: Buffer | undefined;
+  let doc02Filename: string | undefined;
+  if (selectedDocs.includes("doc02")) {
+    doc02Buffer = renderSingleDocx("02_termination_agreement.docx", ctx02);
+    doc02Filename = `02_termination_agreement_${agentCode}_${cleanSlug}.docx`;
+    zip.file(doc02Filename, doc02Buffer);
+  }
 
-  // 9.5 Generate ID Card PDF if photo(s) uploaded
+  let doc03Buffer: Buffer | undefined;
+  let doc03Filename: string | undefined;
+  if (selectedDocs.includes("doc03")) {
+    doc03Buffer = renderSingleDocx("03_tool_withdraw.docx", ctx03);
+    doc03Filename = `03_tool_withdraw_${agentCode}_${cleanSlug}.docx`;
+    zip.file(doc03Filename, doc03Buffer);
+  }
+
+  let doc04Buffer: Buffer | undefined;
+  let doc04Filename: string | undefined;
+  if (selectedDocs.includes("doc04")) {
+    doc04Buffer = renderSingleDocx("04_internal_assessment.docx", ctx04);
+    doc04Filename = `04_internal_assessment_${agentCode}_${cleanSlug}.docx`;
+    zip.file(doc04Filename, doc04Buffer);
+  }
+
+  let doc05Buffer: Buffer | undefined;
+  let doc05Filename: string | undefined;
+  if (selectedDocs.includes("doc05")) {
+    doc05Buffer = renderSingleDocx("05_final_settlement.docx", ctx05);
+    doc05Filename = `05_final_settlement_${agentCode}_${cleanSlug}.docx`;
+    zip.file(doc05Filename, doc05Buffer);
+  }
+
+  let doc06Buffer: Buffer | undefined;
+  let doc06Filename: string | undefined;
+  if (selectedDocs.includes("doc06")) {
+    doc06Buffer = renderSingleDocx("06_statement.docx", ctx06);
+    doc06Filename = `06_statement_STA_MEC_${branchShort}_${agentCode}_${cleanSlug}.docx`;
+    zip.file(doc06Filename, doc06Buffer);
+  }
+
+  // Generate STA Excel Report for legacy 4-doc Termination Contract flow
+  let staReportBuffer: Buffer | undefined;
+  let staReportFilename: string | undefined;
+  if (!isSelectiveMode) {
+    staReportBuffer = await generateStaReport(payload, calc, branch);
+    staReportFilename = `STA_Termination_Summary_${agentCode}_${cleanSlug}.xlsx`;
+    zip.file(staReportFilename, staReportBuffer);
+  }
+
+  // Generate ID Card PDF if photo(s) uploaded
   let idCardPdfBuffer: Buffer | undefined;
   let idCardPdfFilename: string | undefined;
   if (Array.isArray(payload.id_card_photos) && payload.id_card_photos.length > 0) {
     idCardPdfBuffer = generateIdCardPdf(payload.id_card_photos);
     idCardPdfFilename = `01_id_card_${agentCode}_${cleanSlug}.pdf`;
-  }
-
-  // 10. Bundle all files into a ZIP
-  const zip = new PizZip();
-  if (idCardPdfBuffer && idCardPdfFilename) {
     zip.file(idCardPdfFilename, idCardPdfBuffer);
   }
-  zip.file(doc02Filename, doc02Buffer);
-  zip.file(doc03Filename, doc03Buffer);
-  zip.file(doc04Filename, doc04Buffer);
-  zip.file(doc05Filename, doc05Buffer);
-  zip.file(staReportFilename, staReportBuffer);
 
   const zipBuffer = zip.generate({ type: "nodebuffer", compression: "DEFLATE" });
-  const zipFilename = `Termination_Docs_${agentCode}_${cleanSlug}.zip`;
+  const zipFilename = isSelectiveMode
+    ? `Withdraw_Equipment_Docs_${branchShort}_${agentCode}_${cleanSlug}.zip`
+    : `Termination_Docs_${agentCode}_${cleanSlug}.zip`;
 
   return {
+    selectedDocs,
     calc,
     normalizedPayload: payload,
     doc02Buffer,
@@ -525,6 +832,8 @@ export async function generateTerminationDocuments(
     doc04Filename,
     doc05Buffer,
     doc05Filename,
+    doc06Buffer,
+    doc06Filename,
     staReportBuffer,
     staReportFilename,
     idCardPdfBuffer,
@@ -536,6 +845,7 @@ export async function generateTerminationDocuments(
       doc03: ctx03,
       doc04: ctx04,
       doc05: ctx05,
+      doc06: ctx06,
     },
   };
 }

@@ -9,6 +9,9 @@ export interface Branch {
   director_latin: string;
   body_name_format: BodyNameFormat;
   next_seq: number;
+  address_kh?: string;
+  address_en?: string;
+  phone?: string;
   updated_at?: string;
   /** Computed: branch code + 3-digit running number (from next_seq and contracts history). */
   next_contract_no: string;
@@ -163,9 +166,126 @@ export const KHMER_TO_ENGLISH_PROVINCE: Record<string, string> = {
   "ស្វាយរៀង": "Svay Rieng",
   "តាកែវ": "Takeo",
   "ឧត្តរមានជ័យ": "Oddar Meanchey",
+  "ឧត្ដរមានជ័យ": "Oddar Meanchey",
   "ប៉ៃលិន": "Pailin",
   "បន្ទាយមានជ័យ": "Banteay Meanchey",
   "បាត់ដំបង": "Battambang",
   "ត្បូងឃ្មុំ": "Tboung Khmum",
 };
+
+/** 3-letter branch code used in STA-MEC-<CODE> and Statement tables (e.g. PNPA -> PNP, MONA -> MON). */
+export function getBranchShortCode(code: string): string {
+  const upper = (code || "").trim().toUpperCase();
+  if (!upper) return "PNP";
+  if (upper.length === 4 && upper.endsWith("A")) {
+    return upper.slice(0, 3);
+  }
+  return upper.slice(0, 3);
+}
+
+/** Default Metfone Branch Office Addresses & Phone Numbers directory (keyed by 3-letter branch code). */
+export const BRANCH_CONTACT_DIRECTORY: Record<string, { address: string; phone: string }> = {
+  PNP: {
+    address: "House No. 38, Street 606, Boeng Kak Ti Pir Sangkat, Tuol Kouk Khan, Phnom Penh Capital",
+    phone: "88168168",
+  },
+  BAN: {
+    address: "Kampong Svay Sangkat, Serei Saophoan Municipality, Banteay Meanchey Province",
+    phone: "88168168",
+  },
+  BAT: {
+    address: "Ou Ta Kam Muoy Village, Tuol Ta Aek Sangkat, Battambang Municipality, Battambang Province",
+    phone: "88168168",
+  },
+  CHA: {
+    address: "House No. 7, Village 5, Veal Vong Sangkat, Kampong Cham Municipality, Kampong Cham Province",
+    phone: "88168168",
+  },
+  CHH: {
+    address: "Village 2, Khsam Sangkat, Kampong Chhnang Municipality, Kampong Chhnang Province",
+    phone: "88168168",
+  },
+  SPE: {
+    address: "Krang Pol Tep Village, Roka Thum Sangkat, Chbar Mon Municipality, Kampong Speu Province",
+    phone: "88168168",
+  },
+  THO: {
+    address: "House No. 06, Preaek Ta Hu Sangkat, Stueng Saen Municipality, Kampong Thom Province",
+    phone: "88168168",
+  },
+  KAM: {
+    address: "National Road 3, Krang Village, Krang Ampil Sangkat, Kampot Municipality, Kampot Province",
+    phone: "88168168",
+  },
+  KAN: {
+    address: "House No. 172, Street 21, Ta Khmau Sangkat, Ta Khmau Municipality, Kandal Province",
+    phone: "88168168",
+  },
+  KOH: {
+    address: "Street 48, Smach Mean Chey Sangkat, Khemara Phoumin Municipality, Koh Kong Province",
+    phone: "88168168",
+  },
+  KRA: {
+    address: "Phsar Veaeng Village, Kracheh Sangkat, Kracheh Municipality, Kratie Province",
+    phone: "88168168",
+  },
+  MON: {
+    address: "Spean Mean Chey Sangkat, Saen Monourom Municipality, Mondul Kiri Province",
+    phone: "88168168",
+  },
+  ODD: {
+    address: "Doun Kaev Saen Chey Village, Samraong Sangkat, Samraong Municipality, Oddar Meanchey Province",
+    phone: "88168168",
+  },
+  PRE: {
+    address: "Village 4, Kampong Leav Sangkat, Prey Veng Municipality, Prey Veng Province",
+    phone: "88168168",
+  },
+  PRH: {
+    address: "Andoung Pou Village, Kampong Pranak Sangkat, Preah Vihear Municipality, Preah Vihear Province",
+    phone: "88168168",
+  },
+  PUR: {
+    address: "Phteah Prey Sangkat, Pursat Municipality, Pursat Province",
+    phone: "88168168",
+  },
+  ROT: {
+    address: "House No. 140, Street 50, Boeng Kansaeng Sangkat, Ban Lung Municipality, Ratanak Kiri Province",
+    phone: "88168168",
+  },
+  SIE: {
+    address: "Taksen Khang Tboung Village, Kouk Chak Sangkat, Siem Reap Municipality, Siem Reap Province",
+    phone: "88168168",
+  },
+  SIH: {
+    address: "Village 2, Sangkat 4, Preah Sihanouk Municipality, Preah Sihanouk Province",
+    phone: "88168168",
+  },
+  STU: {
+    address: "Trapeang Pring Village, Stueng Traeng Sangkat, Stueng Traeng Municipality, Stung Treng Province",
+    phone: "88168168",
+  },
+  SVA: {
+    address: "House No. 14, Street 107, Veal Yon Village, Svay Rieng Sangkat, Svay Rieng Municipality, Svay Rieng Province",
+    phone: "88168168",
+  },
+  TAK: {
+    address: "Roka Krau Sangkat, Doun Kaev Municipality, Takeo Province",
+    phone: "88168168",
+  },
+};
+
+export function getBranchContact(
+  branch?: Pick<Branch, "code" | "province_kh" | "address_en" | "address_kh" | "phone"> | null
+): { address: string; phone: string } {
+  const shortCode = getBranchShortCode(branch?.code || "PNP");
+  const fallback = BRANCH_CONTACT_DIRECTORY[shortCode] || {
+    address: `${KHMER_TO_ENGLISH_PROVINCE[(branch?.province_kh || "").trim()] || branch?.province_kh || shortCode} Branch Office, Cambodia`,
+    phone: "88168168",
+  };
+  return {
+    address: (branch?.address_en || "").trim() || fallback.address,
+    phone: (branch?.phone || "").trim() || fallback.phone,
+  };
+}
 

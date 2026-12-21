@@ -27,9 +27,160 @@ export const TERMINATION_REASONS = [
   "Other (specify)",
 ] as const;
 
+export type TerminationDocKey = "doc02" | "doc03" | "doc04" | "doc05" | "doc06";
+
+export const ALL_TERMINATION_DOCS: TerminationDocKey[] = [
+  "doc02",
+  "doc03",
+  "doc04",
+  "doc05",
+  "doc06",
+];
+
+export const TERMINATION_DOC_OPTIONS: {
+  key: TerminationDocKey;
+  en: string;
+  kh: string;
+  format: "DOCX" | "PDF";
+  note?: string;
+}[] = [
+  {
+    key: "doc02",
+    en: "Agent Termination Agreement",
+    kh: "កិច្ចព្រមព្រៀងបញ្ចប់ភ្នាក់ងារ",
+    format: "DOCX",
+  },
+  {
+    key: "doc03",
+    en: "Record of Tool and Equipment Withdraw",
+    kh: "កំណត់ហេតុដកហូតសម្ភារៈ",
+    format: "DOCX",
+  },
+  {
+    key: "doc04",
+    en: "Internal Assessment of Outstanding Liabilities & Damage",
+    kh: "កំណត់ហេតុស្តីពីប្រាក់បំណុល និងការពិន័យលើភ្នាក់ងារ",
+    format: "DOCX",
+  },
+  {
+    key: "doc05",
+    en: "Final Deposit Settlement Agreement",
+    kh: "កិច្ចព្រមព្រៀងស្តីអំពីចំនួនប្រាក់កក់ត្រូវសងភ្នាក់ងារវិញ",
+    format: "DOCX",
+  },
+  {
+    key: "doc06",
+    en: "Statement",
+    kh: "សំណើស្នើសុំគោលការណ៍បិទភ្នាក់ងារ",
+    format: "DOCX",
+  },
+];
+
+export const ENGLISH_MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+export function parseTerminationDateParts(rawDate?: string | null): {
+  day: string;
+  month: string;
+  monthName: string;
+  year: string;
+} {
+  const trimmed = (rawDate || "").trim();
+  const dmy = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (dmy) {
+    const d = dmy[1].padStart(2, "0");
+    const mNum = parseInt(dmy[2], 10);
+    const m = String(mNum).padStart(2, "0");
+    const mName = ENGLISH_MONTHS[mNum - 1] || m;
+    return { day: d, month: m, monthName: mName, year: dmy[3] };
+  }
+  const iso = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) {
+    const d = iso[3].padStart(2, "0");
+    const mNum = parseInt(iso[2], 10);
+    const m = String(mNum).padStart(2, "0");
+    const mName = ENGLISH_MONTHS[mNum - 1] || m;
+    return { day: d, month: m, monthName: mName, year: iso[1] };
+  }
+  const now = new Date();
+  const mNum = now.getMonth() + 1;
+  return {
+    day: String(now.getDate()).padStart(2, "0"),
+    month: String(mNum).padStart(2, "0"),
+    monthName: ENGLISH_MONTHS[mNum - 1] || "January",
+    year: String(now.getFullYear()),
+  };
+}
+
 export type TerminationSigner = "BRANCH_DIRECTOR" | "VGD";
 
 export type ToolCondition = "NEW" | "OLD" | "BROKEN" | "LOST" | "NOT_RETURNED";
+
+export type GoodsWithdrawStatus = "" | "GOOD" | "NOT_GOOD";
+
+export interface EquipmentGoodsRow {
+  issued_date: string;
+  withdraw_qty: string;
+  status: GoodsWithdrawStatus;
+}
+
+export interface EquipmentOtherRow {
+  name: string;
+  unit: string;
+  issued_date: string;
+  withdraw_qty: string;
+  status: GoodsWithdrawStatus;
+}
+
+export const EQUIPMENT_GOODS_CATALOG: {
+  index: number;
+  en: string;
+  kh: string;
+  unit: string;
+}[] = [
+  {
+    index: 1,
+    en: "Green packing bag 70*110",
+    kh: "ថង់វេចខ្ចប់ពណ៌បៃតង 70*110",
+    unit: "Piece/ដុំ",
+  },
+  {
+    index: 2,
+    en: "White nylon plastic 30*40",
+    kh: "ផ្លាស្ទិចវេចខ្ចប់អីវ៉ាន់ 30*40",
+    unit: "Kg/គីឡូក្រាម",
+  },
+  {
+    index: 3,
+    en: "A4 envelope",
+    kh: "ស្រោមសំបុត្រ A4",
+    unit: "Piece/ដុំ",
+  },
+  {
+    index: 4,
+    en: "Cable ties 5x300(mm)/250g/bag",
+    kh: "ខ្សែចង 5x300(មម)/250ក្រាម/ថង់",
+    unit: "Piece/ដុំ",
+  },
+  {
+    index: 5,
+    en: "A7 thermal paper roll (75x100x300 labels)",
+    kh: "ក្រដាសព្រីនបង្កាន់ដៃ",
+    unit: "Piece/ដុំ",
+  },
+];
 
 export interface TerminationToolItem {
   code: "printer" | "scale" | "basket";
@@ -49,6 +200,7 @@ export interface TerminationPhotoItem {
 }
 
 export interface TerminationFormPayload {
+  selected_docs?: TerminationDocKey[];
   agent_id?: number | null;
   agent_code: string;
   branch_code: string;
@@ -60,6 +212,17 @@ export interface TerminationFormPayload {
   signer: TerminationSigner;
   vgd_name?: string;
   vgd_title?: string;
+
+  // Staff who withdraws equipment (Doc 03)
+  staff_name?: string;
+  staff_position?: string;
+  staff_id_no?: string;
+  staff_id_date?: string;
+  branch_address?: string;
+  branch_phone?: string;
+
+  // Statement remark (Doc 06)
+  statement_remark?: string;
 
   // Agent / Party B details
   agent_title?: string; // "Mr.", "Mrs.", "Ms.", "លោក", "លោកស្រី"
@@ -90,6 +253,10 @@ export interface TerminationFormPayload {
   basket_issued: boolean;
   basket_condition: ToolCondition;
   basket_deduction: number;
+
+  // Equipment / Goods (5 rows) & Other (3 rows) for Doc 03
+  goods_items?: EquipmentGoodsRow[];
+  other_items?: EquipmentOtherRow[];
 
   ded_tool?: number; // Optional direct override for total tool deduction
 

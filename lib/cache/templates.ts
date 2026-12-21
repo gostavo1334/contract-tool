@@ -8,7 +8,7 @@ export interface TagReferenceData {
   old_template: TagRef[];
 }
 
-const templateBufferCache = new Map<string, Buffer>();
+const templateBufferCache = new Map<string, { buf: Buffer; mtimeMs: number }>();
 let tagReferenceCache: TagReferenceData | null = null;
 
 function resolveTemplatePath(filename: string): string {
@@ -25,15 +25,16 @@ function resolveTemplatePath(filename: string): string {
 
 /**
  * Reads and caches a static template file Buffer in process memory.
- * Avoids repeated 8MB+ synchronous disk reads on every preview/generation request.
+ * Reloads automatically if the template file changes on disk.
  */
 export function getTemplateBuffer(filename: string): Buffer {
-  const cached = templateBufferCache.get(filename);
-  if (cached) return cached;
-
   const tplPath = resolveTemplatePath(filename);
+  const mtimeMs = fs.statSync(/*turbopackIgnore: true*/ tplPath).mtimeMs;
+  const cached = templateBufferCache.get(filename);
+  if (cached && cached.mtimeMs === mtimeMs) return cached.buf;
+
   const buf = fs.readFileSync(/*turbopackIgnore: true*/ tplPath);
-  templateBufferCache.set(filename, buf);
+  templateBufferCache.set(filename, { buf, mtimeMs });
   return buf;
 }
 

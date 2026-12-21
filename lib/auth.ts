@@ -5,7 +5,7 @@ import { CACHE_KEYS, CACHE_TTL, cacheDel, cacheGetOrSet } from "./cache";
 import { getBranchByCode } from "./data/branches";
 
 export const SESSION_COOKIE_NAME = "mf_auth_session";
-const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
+export const SESSION_MAX_AGE_SEC = 60 * 60 * 2; // 2 hours
 
 export interface SessionUser {
   username: string;

@@ -32,11 +32,21 @@ export async function POST(req: NextRequest) {
     // Generate documents
     const result = await generateTerminationDocuments(payload, branch);
 
-    const doc02Base64 = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc02Buffer.toString("base64")}`;
-    const doc03Base64 = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc03Buffer.toString("base64")}`;
-    const doc04Base64 = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc04Buffer.toString("base64")}`;
-    const doc05Base64 = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc05Buffer.toString("base64")}`;
-    const staBase64 = `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${result.staReportBuffer.toString("base64")}`;
+    const doc02Base64 = result.doc02Buffer
+      ? `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc02Buffer.toString("base64")}`
+      : null;
+    const doc03Base64 = result.doc03Buffer
+      ? `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc03Buffer.toString("base64")}`
+      : null;
+    const doc04Base64 = result.doc04Buffer
+      ? `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc04Buffer.toString("base64")}`
+      : null;
+    const doc05Base64 = result.doc05Buffer
+      ? `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.doc05Buffer.toString("base64")}`
+      : null;
+    const staBase64 = result.staReportBuffer
+      ? `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${result.staReportBuffer.toString("base64")}`
+      : null;
     const idCardPdfBase64 = result.idCardPdfBuffer
       ? `data:application/pdf;base64,${result.idCardPdfBuffer.toString("base64")}`
       : null;
@@ -44,22 +54,30 @@ export async function POST(req: NextRequest) {
 
     // Upload to Supabase Storage if bucket exists
     try {
-      await supabase.storage.from("contracts").upload(result.doc02Filename, result.doc02Buffer, {
-        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        upsert: true,
-      });
-      await supabase.storage.from("contracts").upload(result.doc03Filename, result.doc03Buffer, {
-        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        upsert: true,
-      });
-      await supabase.storage.from("contracts").upload(result.doc04Filename, result.doc04Buffer, {
-        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        upsert: true,
-      });
-      await supabase.storage.from("contracts").upload(result.doc05Filename, result.doc05Buffer, {
-        contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        upsert: true,
-      });
+      if (result.doc02Buffer && result.doc02Filename) {
+        await supabase.storage.from("contracts").upload(result.doc02Filename, result.doc02Buffer, {
+          contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          upsert: true,
+        });
+      }
+      if (result.doc03Buffer && result.doc03Filename) {
+        await supabase.storage.from("contracts").upload(result.doc03Filename, result.doc03Buffer, {
+          contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          upsert: true,
+        });
+      }
+      if (result.doc04Buffer && result.doc04Filename) {
+        await supabase.storage.from("contracts").upload(result.doc04Filename, result.doc04Buffer, {
+          contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          upsert: true,
+        });
+      }
+      if (result.doc05Buffer && result.doc05Filename) {
+        await supabase.storage.from("contracts").upload(result.doc05Filename, result.doc05Buffer, {
+          contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          upsert: true,
+        });
+      }
       if (result.idCardPdfBuffer && result.idCardPdfFilename) {
         await supabase.storage.from("contracts").upload(result.idCardPdfFilename, result.idCardPdfBuffer, {
           contentType: "application/pdf",

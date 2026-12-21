@@ -35,6 +35,9 @@ export async function POST(req: NextRequest) {
       director_latin: (body.director_latin || "").trim(),
       body_name_format: body.body_name_format === "latin" ? "latin" : "khmer",
       next_seq: parseInt(body.next_seq, 10) || 1,
+      address_kh: (body.address_kh || "").trim(),
+      address_en: (body.address_en || "").trim(),
+      phone: (body.phone || "").trim(),
       updated_at: new Date().toISOString(),
     };
 

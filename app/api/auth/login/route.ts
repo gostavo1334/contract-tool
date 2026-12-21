@@ -5,6 +5,7 @@ import {
   signSession,
   resolveUserBranch,
   SESSION_COOKIE_NAME,
+  SESSION_MAX_AGE_SEC,
 } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import {
@@ -166,9 +167,13 @@ export async function POST(req: NextRequest) {
     });
 
     const token = signSession(sessionPayload);
+    const exp = Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SEC;
     const res = NextResponse.json({
       status: "ok",
-      user: sessionPayload,
+      user: {
+        ...sessionPayload,
+        exp,
+      },
     });
 
     res.cookies.set(SESSION_COOKIE_NAME, token, {
@@ -176,7 +181,7 @@ export async function POST(req: NextRequest) {
       sameSite: "lax",
       path: "/",
       secure: process.env.NODE_ENV === "production",
-      maxAge: 60 * 60 * 24 * 7,
+      maxAge: SESSION_MAX_AGE_SEC,
     });
 
     return res;

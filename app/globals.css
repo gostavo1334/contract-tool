@@ -600,6 +600,17 @@ tr:hover td {
   box-shadow: 0 8px 26px rgba(30, 41, 59, 0.35);
 }
 
+.big-flow-btn.withdraw-flow {
+  background: linear-gradient(135deg, #0f766e 0%, #115e59 100%);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(15, 118, 110, 0.25);
+}
+
+.big-flow-btn.withdraw-flow:hover {
+  box-shadow: 0 8px 26px rgba(15, 118, 110, 0.35);
+}
+
 .big-flow-btn .kh-label {
   font-size: 1.15rem;
   font-weight: 700;
@@ -611,7 +622,8 @@ tr:hover td {
   color: #ffffff;
 }
 
-.big-flow-btn.termination-flow .kh-label {
+.big-flow-btn.termination-flow .kh-label,
+.big-flow-btn.withdraw-flow .kh-label {
   color: #ffffff;
 }
 
@@ -624,7 +636,8 @@ tr:hover td {
   color: rgba(255, 255, 255, 0.85);
 }
 
-.big-flow-btn.termination-flow .en-label {
+.big-flow-btn.termination-flow .en-label,
+.big-flow-btn.withdraw-flow .en-label {
   color: rgba(255, 255, 255, 0.85);
 }
 
