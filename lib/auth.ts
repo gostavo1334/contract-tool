@@ -1,7 +1,15 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import { supabase } from "./supabase";
-import { CACHE_KEYS, CACHE_TTL, cacheDel, cacheGet, cacheGetOrSet, cacheSet } from "./cache";
+import {
+  CACHE_KEYS,
+  CACHE_TTL,
+  cacheDel,
+  cacheGet,
+  cacheGetOrSet,
+  cacheGetStrict,
+  cacheSet,
+} from "./cache";
 import { getBranchByCode } from "./data/branches";
 
 export const SESSION_COOKIE_NAME = "mf_auth_session";
@@ -77,6 +85,8 @@ export async function createActiveSession(
   return { token, sid, exp };
 }
 
+const REVOKED_PREFIX = "REVOKED:";
+
 /**
  * Revokes the active session in Redis only if the caller's `sid` matches the
  * currently stored active session (so a kicked-out device never revokes a newer login).
@@ -85,8 +95,8 @@ export async function revokeActiveSession(username: string, sid?: string): Promi
   if (!username || !sid) return;
   const key = CACHE_KEYS.activeSession(username);
   const activeSid = await cacheGet<string>(key);
-  if (activeSid && activeSid === sid) {
-    await cacheDel(key);
+  if (!activeSid || activeSid === sid) {
+    await cacheSet(key, `${REVOKED_PREFIX}${sid}`, SESSION_MAX_AGE_SEC);
   }
 }
 
@@ -128,13 +138,38 @@ export async function getSessionStatus(): Promise<{
 
     const parsed = verifySession(token);
     if (!parsed) return { user: null, reason: "expired" };
+    if (!parsed.sid) return { user: null, reason: "expired" };
 
-    const activeSid = await cacheGet<string>(CACHE_KEYS.activeSession(parsed.username));
-    if (!parsed.sid || !activeSid) {
+    const key = CACHE_KEYS.activeSession(parsed.username);
+    const lookup = await cacheGetStrict<string>(key);
+
+    // On transient Redis errors, trust the valid signed cookie rather than
+    // triggering a false logout and wiping the session cookie.
+    if (!lookup.ok) {
+      return { user: parsed, reason: "ok" };
+    }
+
+    const activeSid = lookup.value;
+
+    // Explicit logout revocation marker for this session
+    if (activeSid === `${REVOKED_PREFIX}${parsed.sid}`) {
       return { user: null, reason: "expired" };
     }
-    if (activeSid !== parsed.sid) {
+
+    // Another device signed in with a different session ID
+    if (activeSid && !activeSid.startsWith(REVOKED_PREFIX) && activeSid !== parsed.sid) {
       return { user: null, reason: "replaced" };
+    }
+
+    // If the cache key is missing (e.g. unshared in-memory fallback across
+    // serverless instances, Redis eviction/restart, or transient login write failure),
+    // trust the cryptographically valid, unexpired signed cookie and re-sync it.
+    if (!activeSid) {
+      const remainingSec = parsed.exp - Math.floor(Date.now() / 1000);
+      if (remainingSec > 0) {
+        cacheSet(key, parsed.sid, remainingSec).catch(() => {});
+      }
+      return { user: parsed, reason: "ok" };
     }
 
     return { user: parsed, reason: "ok" };

@@ -142,12 +142,13 @@ export default function WithdrawEquipmentForm({
   const [selectedDocs, setSelectedDocs] = useState<TerminationDocKey[]>(["doc02"]);
 
   const selectSingleDoc = (key: TerminationDocKey) => {
-    setSelectedDocs([key]);
+    setSelectedDocs(key === "doc03" ? ["doc03", "doc05"] : [key]);
     setGeneratedResult(null);
     setErrorMsg(null);
   };
 
   const hasDoc = (key: TerminationDocKey) => selectedDocs.includes(key);
+  const isLinkedWithdrawSettlement = hasDoc("doc03") && hasDoc("doc05");
   const needsEquipmentAndMoneyStep =
     hasDoc("doc03") || hasDoc("doc04") || hasDoc("doc05") || hasDoc("doc06");
 
@@ -482,14 +483,21 @@ export default function WithdrawEquipmentForm({
     }
   };
 
-  // Sum of tool deductions from table
+  // Sum of tool deductions from table (only for issued equipment)
   const toolsSum = useMemo(() => {
     return (
-      (Number(printerDeduction) || 0) +
-      (Number(scaleDeduction) || 0) +
-      (Number(basketDeduction) || 0)
+      (printerIssued ? Number(printerDeduction) || 0 : 0) +
+      (scaleIssued ? Number(scaleDeduction) || 0 : 0) +
+      (basketIssued ? Number(basketDeduction) || 0 : 0)
     );
-  }, [printerDeduction, scaleDeduction, basketDeduction]);
+  }, [
+    printerIssued,
+    printerDeduction,
+    scaleIssued,
+    scaleDeduction,
+    basketIssued,
+    basketDeduction,
+  ]);
 
   // Build payload
   const currentPayload: TerminationFormPayload = useMemo(() => {
@@ -524,13 +532,13 @@ export default function WithdrawEquipmentForm({
       base_security_deposit: Number(baseSecurityDeposit) || 0,
       printer_issued: printerIssued,
       printer_condition: printerCondition,
-      printer_deduction: Number(printerDeduction) || 0,
+      printer_deduction: printerIssued ? Number(printerDeduction) || 0 : 0,
       scale_issued: scaleIssued,
       scale_condition: scaleCondition,
-      scale_deduction: Number(scaleDeduction) || 0,
+      scale_deduction: scaleIssued ? Number(scaleDeduction) || 0 : 0,
       basket_issued: basketIssued,
       basket_condition: basketCondition,
-      basket_deduction: Number(basketDeduction) || 0,
+      basket_deduction: basketIssued ? Number(basketDeduction) || 0 : 0,
       goods_items: goodsItems,
       other_items: otherItems,
       ded_tool: activeDedTool,
@@ -706,8 +714,11 @@ export default function WithdrawEquipmentForm({
 
       {/* Currently Filling Contract Banner */}
       {(() => {
-        const activeDoc = TERMINATION_DOC_OPTIONS.find((o) => o.key === selectedDocs[0]);
-        if (!activeDoc) return null;
+        const activeDocs = TERMINATION_DOC_OPTIONS.filter((o) =>
+          selectedDocs.includes(o.key)
+        );
+        if (activeDocs.length === 0) return null;
+        const primaryDoc = activeDocs[0];
         return (
           <div
             style={{
@@ -736,21 +747,27 @@ export default function WithdrawEquipmentForm({
                   marginBottom: 2,
                 }}
               >
-                កិច្ចសន្យាកំពុងបំពេញ (Currently Filling Contract)
+                {activeDocs.length > 1
+                  ? "កិច្ចសន្យាភ្ជាប់គ្នាកំពុងបំពេញ (Currently Filling Linked Contracts)"
+                  : "កិច្ចសន្យាកំពុងបំពេញ (Currently Filling Contract)"}
               </div>
               <div style={{ fontWeight: 700, fontSize: "0.95rem", color: "#0f172a" }}>
-                {activeDoc.en}{" "}
+                {activeDocs.map((d) => d.en).join(" + ")}{" "}
                 <span style={{ fontWeight: 500, color: "#475569", fontSize: "0.86rem" }}>
-                  — {activeDoc.kh}
+                  — {activeDocs.map((d) => d.kh).join(" + ")}
                 </span>
               </div>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span
-                className={`badge ${activeDoc.format === "PDF" ? "badge-old" : "badge-new"}`}
+                className={`badge ${primaryDoc.format === "PDF" ? "badge-old" : "badge-new"}`}
                 style={{ fontSize: "0.72rem" }}
               >
-                {activeDoc.format === "PDF" ? "PDF · Voffice" : "Word (.docx)"}
+                {activeDocs.length > 1
+                  ? `${activeDocs.length} × Word (.docx)`
+                  : primaryDoc.format === "PDF"
+                  ? "PDF · Voffice"
+                  : "Word (.docx)"}
               </span>
               {step > 0 && (
                 <button
@@ -826,8 +843,9 @@ export default function WithdrawEquipmentForm({
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {TERMINATION_DOC_OPTIONS.map((opt) => {
-                const checked = selectedDocs.includes(opt.key);
+              {TERMINATION_DOC_OPTIONS.filter((opt) => opt.key !== "doc05").map((opt) => {
+                const checked = selectedDocs[0] === opt.key;
+                const isLinkedOption = opt.key === "doc03";
                 return (
                   <label
                     key={opt.key}
@@ -868,17 +886,51 @@ export default function WithdrawEquipmentForm({
                       >
                         <span style={{ fontWeight: 600, fontSize: "0.95rem", color: "var(--text)" }}>
                           {opt.en}
+                          {isLinkedOption && (
+                            <span
+                              style={{
+                                marginLeft: 8,
+                                fontSize: "0.76rem",
+                                fontWeight: 600,
+                                color: "#0f766e",
+                                background: "#f0fdfa",
+                                border: "1px solid #99f6e4",
+                                borderRadius: 999,
+                                padding: "2px 8px",
+                                verticalAlign: "middle",
+                              }}
+                            >
+                              + Final Deposit Settlement Agreement
+                            </span>
+                          )}
                         </span>
                         <span
                           className={`badge ${opt.format === "PDF" ? "badge-old" : "badge-new"}`}
                           style={{ fontSize: "0.72rem" }}
                         >
-                          {opt.format === "PDF" ? "PDF · Voffice" : "Word (.docx)"}
+                          {isLinkedOption
+                            ? "2 × Word (.docx)"
+                            : opt.format === "PDF"
+                            ? "PDF · Voffice"
+                            : "Word (.docx)"}
                         </span>
                       </div>
                       <div style={{ fontSize: "0.86rem", color: "var(--muted)", marginTop: 3 }}>
                         {opt.kh}
+                        {isLinkedOption &&
+                          " + កិច្ចព្រមព្រៀងស្តីអំពីចំនួនប្រាក់កក់ត្រូវសងភ្នាក់ងារវិញ"}
                       </div>
+                      {isLinkedOption && (
+                        <div
+                          style={{
+                            fontSize: "0.78rem",
+                            color: "#0f766e",
+                            marginTop: 4,
+                          }}
+                        >
+                          Auto-links equipment &amp; deductions to Final Deposit Settlement Agreement (generates both documents together)
+                        </div>
+                      )}
                     </div>
                   </label>
                 );
@@ -1386,7 +1438,11 @@ export default function WithdrawEquipmentForm({
                       <input
                         type="checkbox"
                         checked={printerIssued}
-                        onChange={(e) => setPrinterIssued(e.target.checked)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setPrinterIssued(checked);
+                          if (!checked) setPrinterDeduction(0);
+                        }}
                         style={{ width: 18, height: 18, accentColor: "var(--primary)" }}
                       />
                     </td>
@@ -1435,7 +1491,11 @@ export default function WithdrawEquipmentForm({
                       <input
                         type="checkbox"
                         checked={scaleIssued}
-                        onChange={(e) => setScaleIssued(e.target.checked)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setScaleIssued(checked);
+                          if (!checked) setScaleDeduction(0);
+                        }}
                         style={{ width: 18, height: 18, accentColor: "var(--primary)" }}
                       />
                     </td>
@@ -1484,7 +1544,11 @@ export default function WithdrawEquipmentForm({
                       <input
                         type="checkbox"
                         checked={basketIssued}
-                        onChange={(e) => setBasketIssued(e.target.checked)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setBasketIssued(checked);
+                          if (!checked) setBasketDeduction(0);
+                        }}
                         style={{ width: 18, height: 18, accentColor: "var(--primary)" }}
                       />
                     </td>
@@ -1708,6 +1772,34 @@ export default function WithdrawEquipmentForm({
                     </tbody>
                   </table>
                 </div>
+                {isLinkedWithdrawSettlement && (
+                  <div
+                    style={{
+                      marginTop: 16,
+                      padding: "10px 14px",
+                      borderRadius: 8,
+                      background: "#f0fdfa",
+                      border: "1px solid #99f6e4",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: 8,
+                      fontSize: "0.84rem",
+                      color: "#0f766e",
+                    }}
+                  >
+                    <span>
+                      <strong>Linked to Final Deposit Settlement:</strong> Issued Equipment{" "}
+                      <strong>${calc.issued_equip_total.toFixed(2)}</strong> · Tool Deductions{" "}
+                      <strong>-${calc.ded_tool.toFixed(2)}</strong>
+                    </span>
+                    <span style={{ fontWeight: 700 }}>
+                      Net Equipment Value: $
+                      {(calc.issued_equip_total - calc.ded_tool).toFixed(2)} ↓
+                    </span>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -1916,8 +2008,26 @@ export default function WithdrawEquipmentForm({
             }}
           >
             <div className="section-title">
-              <span>៥. ការទូទាត់ប្រាក់កក់ចុងក្រោយ &amp; Statement (Doc 05 &amp; Statement)</span>
-              <span className="badge badge-new">STA-MEC-{branchShortCode}</span>
+              <span>
+                {hasDoc("doc06")
+                  ? "៥. ការទូទាត់ប្រាក់កក់ចុងក្រោយ & Statement (Doc 05 & Statement)"
+                  : "៥. ការទូទាត់ប្រាក់កក់ចុងក្រោយ (Doc 05: Final Deposit Settlement Agreement)"}
+              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                {isLinkedWithdrawSettlement && (
+                  <span
+                    className="badge"
+                    style={{
+                      background: "#f0fdfa",
+                      color: "#0f766e",
+                      border: "1px solid #99f6e4",
+                    }}
+                  >
+                    Auto-linked from Doc 03
+                  </span>
+                )}
+                <span className="badge badge-new">STA-MEC-{branchShortCode}</span>
+              </div>
             </div>
 
             <div className="grid-2" style={{ marginBottom: 14 }}>

@@ -11,6 +11,8 @@ export async function GET(req: NextRequest) {
 
   const agentIdParam = req.nextUrl.searchParams.get("agent_id");
   const agentCodeParam = req.nextUrl.searchParams.get("agent_code");
+  const limitParam = Number(req.nextUrl.searchParams.get("limit") || 100);
+  const safeLimit = Number.isFinite(limitParam) ? Math.min(Math.max(1, Math.floor(limitParam)), 500) : 100;
 
   let query = supabase.from("contracts").select("*").order("id", { ascending: false });
   if (userBranch) {
@@ -29,7 +31,7 @@ export async function GET(req: NextRequest) {
       query = query.or(filters.join(","));
     }
   }
-  const { data, error } = await query.limit(100);
+  const { data, error } = await query.limit(safeLimit);
   if (error) {
     return NextResponse.json({ detail: error.message }, { status: 400 });
   }

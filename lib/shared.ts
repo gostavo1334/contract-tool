@@ -67,7 +67,118 @@ export interface ContractRecord {
   fixed_deposit: number;
   docx_path: string;
   pdf_path: string;
+  payload?: Record<string, any> | null;
   created_at: string;
+}
+
+export type ContractTypeFilter =
+  | "all"
+  | "agent_contract"
+  | "doc02"
+  | "doc03"
+  | "doc04"
+  | "doc05"
+  | "doc06"
+  | "termination";
+
+export interface ContractTypeMeta {
+  key: ContractTypeFilter;
+  labelEn: string;
+  labelKh: string;
+  group?: "all" | "agent" | "withdraw";
+  badgeColor: string;
+  badgeBg: string;
+}
+
+export const CONTRACT_TYPE_OPTIONS: ContractTypeMeta[] = [
+  {
+    key: "all",
+    labelEn: "All Contracts",
+    labelKh: "កិច្ចសន្យាទាំងអស់",
+    group: "all",
+    badgeColor: "#334155",
+    badgeBg: "#f1f5f9",
+  },
+  {
+    key: "agent_contract",
+    labelEn: "New Agent Contract",
+    labelKh: "កិច្ចសន្យាភ្នាក់ងារថ្មី",
+    group: "agent",
+    badgeColor: "#166534",
+    badgeBg: "#dcfce7",
+  },
+  {
+    key: "doc02",
+    labelEn: "Agent Termination Agreement",
+    labelKh: "កិច្ចព្រមព្រៀងបញ្ចប់ភ្នាក់ងារ",
+    group: "withdraw",
+    badgeColor: "#991b1b",
+    badgeBg: "#fee2e2",
+  },
+  {
+    key: "doc03",
+    labelEn: "Record of Tool and Equipment Withdraw + Final Deposit Settlement Agreement",
+    labelKh: "កំណត់ហេតុដកហូតសម្ភារៈ + កិច្ចព្រមព្រៀងស្តីអំពីចំនួនប្រាក់កក់ត្រូវសងភ្នាក់ងារវិញ",
+    group: "withdraw",
+    badgeColor: "#0f766e",
+    badgeBg: "#ccfbf1",
+  },
+  {
+    key: "doc04",
+    labelEn: "Internal Assessment of Outstanding Liabilities & Damage",
+    labelKh: "កំណត់ហេតុស្តីពីប្រាក់បំណុល និងការពិន័យលើភ្នាក់ងារ",
+    group: "withdraw",
+    badgeColor: "#92400e",
+    badgeBg: "#fef3c7",
+  },
+  {
+    key: "doc06",
+    labelEn: "Statement",
+    labelKh: "សំណើស្នើសុំគោលការណ៍បិទភ្នាក់ងារ",
+    group: "withdraw",
+    badgeColor: "#1d4ed8",
+    badgeBg: "#dbeafe",
+  },
+  {
+    key: "termination",
+    labelEn: "Full Termination Package",
+    labelKh: "កញ្ចប់បញ្ចប់កិច្ចសន្យាពេញលេញ",
+    group: "withdraw",
+    badgeColor: "#6b21a8",
+    badgeBg: "#f3e8ff",
+  },
+];
+
+export function classifyContractRecord(c: ContractRecord): ContractTypeMeta {
+  const p = c.payload || {};
+  if (p.is_termination || p.contract_type === "withdraw_equipment" || p.contract_type === "termination") {
+    const docs: string[] = Array.isArray(p.selected_docs) ? p.selected_docs : [];
+    if (docs.length > 0) {
+      if (docs.includes("doc03")) {
+        return CONTRACT_TYPE_OPTIONS.find((o) => o.key === "doc03")!;
+      }
+      if (docs.includes("doc02")) {
+        return CONTRACT_TYPE_OPTIONS.find((o) => o.key === "doc02")!;
+      }
+      if (docs.includes("doc04")) {
+        return CONTRACT_TYPE_OPTIONS.find((o) => o.key === "doc04")!;
+      }
+      if (docs.includes("doc06")) {
+        return CONTRACT_TYPE_OPTIONS.find((o) => o.key === "doc06")!;
+      }
+      if (docs.includes("doc05")) {
+        return {
+          key: "doc05",
+          labelEn: "Final Deposit Settlement",
+          labelKh: "កិច្ចព្រមព្រៀងទូទាត់ប្រាក់កក់",
+          badgeColor: "#0f766e",
+          badgeBg: "#ccfbf1",
+        };
+      }
+    }
+    return CONTRACT_TYPE_OPTIONS.find((o) => o.key === "termination")!;
+  }
+  return CONTRACT_TYPE_OPTIONS.find((o) => o.key === "agent_contract")!;
 }
 
 export interface Settings {

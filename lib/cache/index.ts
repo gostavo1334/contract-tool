@@ -4,6 +4,7 @@ export {
   isRedisConfigured,
   getCacheBackend,
   cacheGet,
+  cacheGetStrict,
   cacheSet,
   cacheDel,
   cacheGetOrSet,

@@ -90,6 +90,26 @@ export async function cacheGet<T>(key: string): Promise<T | null> {
   return memoryGet<T>(key);
 }
 
+/**
+ * Like `cacheGet`, but distinguishes between a confirmed cache miss,
+ * a transient Redis failure (`ok: false`), and an unshared in-memory fallback.
+ */
+export async function cacheGetStrict<T>(
+  key: string
+): Promise<{ ok: boolean; backend: "redis" | "memory"; value: T | null }> {
+  const redis = getRedisClient();
+  if (redis) {
+    try {
+      const value = await redis.get<T>(key);
+      return { ok: true, backend: "redis", value: value ?? null };
+    } catch (err) {
+      console.warn(`[cache] Redis GET failed for "${key}":`, err);
+      return { ok: false, backend: "redis", value: null };
+    }
+  }
+  return { ok: true, backend: "memory", value: memoryGet<T>(key) };
+}
+
 export async function cacheSet<T>(key: string, value: T, ttlSeconds: number): Promise<void> {
   const redis = getRedisClient();
   if (redis) {

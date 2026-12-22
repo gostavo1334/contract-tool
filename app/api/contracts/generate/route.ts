@@ -196,7 +196,18 @@ export async function POST(req: NextRequest) {
       fixed_deposit: preparedKh.fixed_deposit,
       docx_path: docxPath,
       pdf_path: pdfPath,
-      payload: payload,
+      payload: {
+        ...payload,
+        contract_type: "agent_contract",
+        created_by: session?.username || null,
+        created_by_name: session?.displayName || session?.username || null,
+        files: [
+          { label: "Contract (Khmer .docx)", path: docxFilenameKh },
+          pdfBufKh ? { label: "Contract (Khmer .pdf)", path: pdfFilenameKh } : null,
+          { label: "Contract (English .docx)", path: docxFilenameEn },
+          pdfBufEn ? { label: "Contract (English .pdf)", path: pdfFilenameEn } : null,
+        ].filter(Boolean),
+      },
       created_at: nowIso,
     };
 

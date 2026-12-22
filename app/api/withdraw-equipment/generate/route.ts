@@ -124,9 +124,22 @@ export async function POST(req: NextRequest) {
         pdf_path: result.doc04PdfFilename || result.idCardPdfFilename || "",
         payload: {
           is_termination: true,
+          contract_type: "withdraw_equipment",
+          created_by: session?.username || null,
+          created_by_name: session?.displayName || session?.username || null,
           selected_docs: result.selectedDocs,
           termination_payload: payloadForDb,
           termination_calc: result.calc,
+          files: [
+            result.doc02Filename ? { label: "Agent Termination Agreement (.docx)", path: result.doc02Filename } : null,
+            result.doc03Filename ? { label: "Record of Tool & Equipment Withdraw (.docx)", path: result.doc03Filename } : null,
+            result.doc04Filename ? { label: "Internal Assessment (.docx)", path: result.doc04Filename } : null,
+            result.doc04PdfFilename ? { label: "Internal Assessment (.pdf)", path: result.doc04PdfFilename } : null,
+            result.doc05Filename ? { label: "Final Deposit Settlement Agreement (.docx)", path: result.doc05Filename } : null,
+            result.doc06Filename ? { label: "Statement (.docx)", path: result.doc06Filename } : null,
+            result.idCardPdfFilename ? { label: "Agent ID Card (.pdf)", path: result.idCardPdfFilename } : null,
+            result.zipFilename ? { label: "All Documents (.zip)", path: result.zipFilename } : null,
+          ].filter(Boolean),
         },
         created_at: new Date().toISOString(),
       };

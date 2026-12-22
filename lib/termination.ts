@@ -552,9 +552,9 @@ export function calculateTerminationFinancials(
 
   // Tool / Equipment Depreciation & Loss (Ded_tool)
   const calculatedToolDeduction = (
-    (Number(payload.printer_deduction) || 0) +
-    (Number(payload.scale_deduction) || 0) +
-    (Number(payload.basket_deduction) || 0)
+    (payload.printer_issued ? Number(payload.printer_deduction) || 0 : 0) +
+    (payload.scale_issued ? Number(payload.scale_deduction) || 0 : 0) +
+    (payload.basket_issued ? Number(payload.basket_deduction) || 0 : 0)
   );
   const dedTool = Number(
     (

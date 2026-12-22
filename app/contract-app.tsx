@@ -19,6 +19,7 @@ import { resolveGazetteerAddress } from "@/lib/gazetteer";
 import AddressCascadePicker from "./address-picker";
 import TerminationForm from "./termination-form";
 import WithdrawEquipmentForm from "./withdraw-equipment-form";
+import ContractHistoryView from "./contract-history-view";
 import SecurityLogsTab from "./security-logs-tab";
 
 interface AuthUser {
@@ -80,6 +81,35 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
   const [recentContracts, setRecentContracts] = useState<ContractRecord[]>(
     initialData.recent_contracts || []
   );
+  const [historyRefreshing, setHistoryRefreshing] = useState<boolean>(false);
+
+  const refreshContractsHistory = async () => {
+    setHistoryRefreshing(true);
+    try {
+      const res = await fetch("/api/contracts?limit=200", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setRecentContracts(data);
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      setHistoryRefreshing(false);
+    }
+  };
+
+  // Support deep-linking back to /?tab=history from /contracts/[id]
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab");
+    if (tabParam === "history" && currentUser) {
+      setActiveTab("history");
+      refreshContractsHistory();
+    }
+  }, []);
   const [settings, setSettings] = useState<Settings>(initialData.settings);
   const [today, setToday] = useState<string>(initialData.today || "");
 
@@ -1276,7 +1306,15 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
       return;
     }
 
-    const verifyActiveSession = async () => {
+    let verifyInFlight = false;
+    let lastVerifiedAt = 0;
+
+    const verifyActiveSession = async (force = false) => {
+      const now = Date.now();
+      if (verifyInFlight) return;
+      if (!force && now - lastVerifiedAt < 5_000) return;
+      verifyInFlight = true;
+      lastVerifiedAt = now;
       try {
         const res = await fetch("/api/auth/me", { cache: "no-store" });
         if (!res.ok) return;
@@ -1296,14 +1334,16 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
         }
       } catch {
         // ignore transient network errors
+      } finally {
+        verifyInFlight = false;
       }
     };
 
     const timer = window.setTimeout(expireSession, msUntilExpiry);
-    const pollInterval = window.setInterval(verifyActiveSession, 30_000);
+    const pollInterval = window.setInterval(() => verifyActiveSession(true), 30_000);
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === "visible") {
-        verifyActiveSession();
+        verifyActiveSession(false);
       }
     };
     window.addEventListener("focus", handleVisibilityOrFocus);
@@ -1437,7 +1477,10 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                 </button>
                 <button
                   className={`nav-btn ${activeTab === "history" ? "active" : ""}`}
-                  onClick={() => setActiveTab("history")}
+                  onClick={() => {
+                    setActiveTab("history");
+                    refreshContractsHistory();
+                  }}
                 >
                   ប្រវត្តិកិច្ចសន្យា
                 </button>
@@ -2851,98 +2894,12 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
 
         {/* 5. HISTORY VIEW */}
         {currentUser && activeTab === "history" && (
-          <div className="card">
-            <div className="section-title">
-              <span>ប្រវត្តិកិច្ចសន្យាដែលបានបង្កើត (Contracts History) {currentUser?.branchCode ? `— សាខា ${currentUser.branchCode}` : ""}</span>
-            </div>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>លេខកិច្ចសន្យា</th>
-                    <th>កាលបរិច្ឆេទ</th>
-                    <th>សាខា</th>
-                    <th>ភ្នាក់ងារ (ភាគី ខ)</th>
-                    <th>ទម្រង់</th>
-                    <th style={{ minWidth: 170 }}>Xprinter XP-DT427B thermal printer (WiFi)</th>
-                    <th style={{ minWidth: 130 }}>30 kg mechanical scale</th>
-                    <th style={{ minWidth: 160 }}>Delivery plastic basket (780*500*430)</th>
-                    <th>ប្រាក់កក់ឧបករណ៍</th>
-                    <th>ឯកសារ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentContracts.length === 0 ? (
-                    <tr>
-                      <td colSpan={10} style={{ textAlign: "center", color: "var(--muted)" }}>
-                        មិនទាន់មានប្រវត្តិកិច្ចសន្យាទេ
-                      </td>
-                    </tr>
-                  ) : (
-                    recentContracts.map((c) => (
-                      <tr key={c.id}>
-                        <td>
-                          <strong>{c.contract_no}</strong>
-                        </td>
-                        <td>{c.contract_date}</td>
-                        <td>{c.branch_code}</td>
-                        <td>
-                          {c.agent_name_kh} ({c.agent_name_latin})
-                        </td>
-                        <td>
-                          <span className={`badge ${c.template_type === "NEW" ? "badge-new" : "badge-old"}`}>
-                            {c.template_type}
-                          </span>
-                        </td>
-                        <td style={{ textAlign: "center" }}>
-                          {c.eq_printer ? (
-                            <span
-                              className="badge"
-                              style={{ background: "#dcfce7", color: "#166534", fontWeight: 600 }}
-                            >
-                              ✓ មាន ($150)
-                            </span>
-                          ) : (
-                            <span style={{ color: "#94a3b8" }}>—</span>
-                          )}
-                        </td>
-                        <td style={{ textAlign: "center" }}>
-                          {c.eq_scale ? (
-                            <span
-                              className="badge"
-                              style={{ background: "#dcfce7", color: "#166534", fontWeight: 600 }}
-                            >
-                              ✓ មាន ($65)
-                            </span>
-                          ) : (
-                            <span style={{ color: "#94a3b8" }}>—</span>
-                          )}
-                        </td>
-                        <td style={{ textAlign: "center" }}>
-                          {c.eq_basket ? (
-                            <span
-                              className="badge"
-                              style={{ background: "#dcfce7", color: "#166534", fontWeight: 600 }}
-                            >
-                              ✓ មាន ($35)
-                            </span>
-                          ) : (
-                            <span style={{ color: "#94a3b8" }}>—</span>
-                          )}
-                        </td>
-                        <td>${c.eq_deposit_total}</td>
-                        <td>
-                          {c.docx_path && (
-                            <span style={{ fontSize: "0.85rem", color: "#64748b" }}>{c.docx_path}</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <ContractHistoryView
+            contracts={recentContracts}
+            currentUser={currentUser}
+            onRefresh={refreshContractsHistory}
+            isRefreshing={historyRefreshing}
+          />
         )}
 
         {/* 6. SETTINGS VIEW */}
