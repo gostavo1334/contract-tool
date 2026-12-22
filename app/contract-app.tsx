@@ -156,6 +156,49 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
   const [eqScale, setEqScale] = useState<boolean>(false);
   const [eqBasket, setEqBasket] = useState<boolean>(false);
 
+  // New Agent Contract photo attachments (converted to PDF & zipped with contract)
+  type ContractPhoto = { dataUrl: string; width: number; height: number; name: string };
+  const [idCardFrontPhoto, setIdCardFrontPhoto] = useState<ContractPhoto | null>(null);
+  const [idCardBackPhoto, setIdCardBackPhoto] = useState<ContractPhoto | null>(null);
+  const [emoneyPhoto, setEmoneyPhoto] = useState<ContractPhoto | null>(null);
+
+  const readCompressedPhoto = (file: File): Promise<ContractPhoto> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Failed to read image"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Invalid image file"));
+        img.onload = () => {
+          const maxDim = 1600;
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            const scale = maxDim / Math.max(w, h);
+            w = Math.round(w * scale);
+            h = Math.round(h * scale);
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+          }
+          resolve({
+            dataUrl: canvas.toDataURL("image/jpeg", 0.85),
+            width: w,
+            height: h,
+            name: file.name,
+          });
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+
   // Company (Old template)
   const [companyName, setCompanyName] = useState<string>("");
   const [companyLaw, setCompanyLaw] = useState<string>("");
@@ -322,6 +365,12 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     enName: string;
     zipUrl: string;
     zipName: string;
+    depositReceiptUrl?: string;
+    depositReceiptName?: string;
+    idCardPdfUrl?: string;
+    idCardPdfName?: string;
+    emoneyPdfUrl?: string;
+    emoneyPdfName?: string;
   } | null>(null);
 
   const latinManuallyEdited = useRef<boolean>(false);
@@ -495,6 +544,9 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     if (lang) setContractLang(lang);
     setActiveTab("form");
     setPreviewData(null);
+    setIdCardFrontPhoto(null);
+    setIdCardBackPhoto(null);
+    setEmoneyPhoto(null);
     setDigitStyle(settings.new_digit_style);
     setEqPrinter(false);
     if (!contractDate) setContractDate(today);
@@ -909,6 +961,17 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
       zip.file(enPdfName, new Uint8Array(await b.arrayBuffer()));
     }
 
+    // Deposit Receipt & Photo PDFs
+    if (data.deposit_receipt_pdf_base64 && data.deposit_receipt_pdf_filename) {
+      zip.file(data.deposit_receipt_pdf_filename, dataUriToBytes(data.deposit_receipt_pdf_base64));
+    }
+    if (data.id_card_pdf_base64 && data.id_card_pdf_filename) {
+      zip.file(data.id_card_pdf_filename, dataUriToBytes(data.id_card_pdf_base64));
+    }
+    if (data.emoney_pdf_base64 && data.emoney_pdf_filename) {
+      zip.file(data.emoney_pdf_filename, dataUriToBytes(data.emoney_pdf_base64));
+    }
+
     const zipBlob = zip.generate({ type: "blob", mimeType: "application/zip" }) as Blob;
     const zipName = khPdfName.replace(/_KH\.pdf$/i, "_KH_EN_PDF.zip").replace(/\.pdf$/i, "_PDF.zip");
     const zipUrl = URL.createObjectURL(zipBlob);
@@ -935,6 +998,9 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
     try {
       const payload = {
         ...collectPayload(),
+        id_card_front_photo: flowMode === "NEW" ? idCardFrontPhoto : null,
+        id_card_back_photo: flowMode === "NEW" ? idCardBackPhoto : null,
+        emoney_account_photo: flowMode === "NEW" ? emoneyPhoto : null,
         need_pdf: isPdfTarget,
         pdf_lang: "both",
         client_zip: true,
@@ -961,30 +1027,62 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
 
       // Revoke previous blob URLs
       if (generatedFiles) {
-        [generatedFiles.khUrl, generatedFiles.enUrl, generatedFiles.zipUrl].forEach((u) => {
+        [
+          generatedFiles.khUrl,
+          generatedFiles.enUrl,
+          generatedFiles.zipUrl,
+          generatedFiles.depositReceiptUrl,
+          generatedFiles.idCardPdfUrl,
+          generatedFiles.emoneyPdfUrl,
+        ].forEach((u) => {
           if (u && u.startsWith("blob:")) URL.revokeObjectURL(u);
         });
       }
 
       const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+      const PDF_MIME = "application/pdf";
       const khName = data.docx_filename_kh || "contract_KH.docx";
       const enName = data.docx_filename_en || "contract_EN.docx";
       const zipName = data.zip_filename || "contracts_KH_EN.zip";
 
-      // Decode each DOCX base64 once and reuse bytes for both individual links and client-side ZIP
+      // Decode each DOCX/PDF base64 once and reuse bytes for both individual links and client-side ZIP
       const khBytes = data.docx_base64_kh ? dataUriToBytes(data.docx_base64_kh) : null;
       const enBytes = data.docx_base64_en ? dataUriToBytes(data.docx_base64_en) : null;
+      const depositBytes = data.deposit_receipt_pdf_base64
+        ? dataUriToBytes(data.deposit_receipt_pdf_base64)
+        : null;
+      const idCardBytes = data.id_card_pdf_base64 ? dataUriToBytes(data.id_card_pdf_base64) : null;
+      const emoneyBytes = data.emoney_pdf_base64 ? dataUriToBytes(data.emoney_pdf_base64) : null;
+
       const khUrl = khBytes ? URL.createObjectURL(new Blob([khBytes.buffer as ArrayBuffer], { type: DOCX_MIME })) : "";
       const enUrl = enBytes ? URL.createObjectURL(new Blob([enBytes.buffer as ArrayBuffer], { type: DOCX_MIME })) : "";
+      const depositReceiptUrl = depositBytes
+        ? URL.createObjectURL(new Blob([depositBytes.buffer as ArrayBuffer], { type: PDF_MIME }))
+        : undefined;
+      const idCardPdfUrl = idCardBytes
+        ? URL.createObjectURL(new Blob([idCardBytes.buffer as ArrayBuffer], { type: PDF_MIME }))
+        : undefined;
+      const emoneyPdfUrl = emoneyBytes
+        ? URL.createObjectURL(new Blob([emoneyBytes.buffer as ArrayBuffer], { type: PDF_MIME }))
+        : undefined;
 
       let zipUrl = "";
       if (data.zip_base64) {
         zipUrl = dataUriToBlobUrl(data.zip_base64);
-      } else if (khBytes || enBytes) {
+      } else if (khBytes || enBytes || depositBytes || idCardBytes || emoneyBytes) {
         const PizZip = (await import("pizzip")).default;
         const zip = new PizZip();
         if (khBytes) zip.file(khName, khBytes);
         if (enBytes) zip.file(enName, enBytes);
+        if (depositBytes && data.deposit_receipt_pdf_filename) {
+          zip.file(data.deposit_receipt_pdf_filename, depositBytes);
+        }
+        if (idCardBytes && data.id_card_pdf_filename) {
+          zip.file(data.id_card_pdf_filename, idCardBytes);
+        }
+        if (emoneyBytes && data.emoney_pdf_filename) {
+          zip.file(data.emoney_pdf_filename, emoneyBytes);
+        }
         const zipBlob = zip.generate({
           type: "blob",
           mimeType: "application/zip",
@@ -1000,6 +1098,12 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
         enName,
         zipUrl,
         zipName,
+        depositReceiptUrl,
+        depositReceiptName: data.deposit_receipt_pdf_filename || undefined,
+        idCardPdfUrl,
+        idCardPdfName: data.id_card_pdf_filename || undefined,
+        emoneyPdfUrl,
+        emoneyPdfName: data.emoney_pdf_filename || undefined,
       };
       setGeneratedFiles(nextFiles);
 
@@ -1557,11 +1661,6 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
               <button type="button" className="big-flow-btn old-flow" onClick={() => openContractFlow("OLD")}>
                 <span className="kh-label">បោះពុម្ភកិច្ចសន្យាភ្នាក់ងារចាស់</span>
                 <span className="en-label">Old Agent Contract</span>
-              </button>
-
-              <button type="button" className="big-flow-btn termination-flow" onClick={() => setActiveTab("termination")}>
-                <span className="kh-label">បញ្ចប់កិច្ចសន្យាភ្នាក់ងារ</span>
-                <span className="en-label">Termination Contract (4 Docs)</span>
               </button>
 
               <button type="button" className="big-flow-btn withdraw-flow" onClick={() => setActiveTab("withdraw")}>
@@ -2219,6 +2318,302 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                   <div className="amount">${eqTotal}</div>
                 </div>
 
+                {/* New Agent Contract: 2 Image Upload Fields (ID Card & Emoney Account) -> PDF in ZIP */}
+                {flowMode === "NEW" && (
+                  <div
+                    style={{
+                      marginTop: 18,
+                      padding: "14px 16px",
+                      borderRadius: 10,
+                      background: "#f8fafc",
+                      border: "1px solid #cbd5e1",
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontWeight: 700,
+                        fontSize: "0.9rem",
+                        color: "var(--text)",
+                        marginBottom: 4,
+                      }}
+                    >
+                      ឯកសារភ្ជាប់រូបភាព (Attachments → Auto PDF in ZIP)
+                    </div>
+                    <div style={{ fontSize: "0.78rem", color: "var(--muted)", marginBottom: 12 }}>
+                      Upload ID Card (Front &amp; Back) and Transaction Emoney images — they will be
+                      converted to PDF and bundled in the ZIP along with the Contract &amp; Deposit
+                      Receipt.
+                    </div>
+                    <div className="grid-2" style={{ gap: 12 }}>
+                      {/* Field 1: ID card (Front & Back) */}
+                      <div
+                        style={{
+                          background: "#ffffff",
+                          border: "1px dashed #94a3b8",
+                          borderRadius: 8,
+                          padding: 12,
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 10,
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, fontSize: "0.86rem", color: "var(--text)" }}>
+                          ID card (អត្តសញ្ញាណប័ណ្ណ)
+                        </div>
+
+                        {/* Front */}
+                        <div
+                          style={{
+                            padding: 8,
+                            borderRadius: 6,
+                            background: "#f8fafc",
+                            border: "1px solid #e2e8f0",
+                          }}
+                        >
+                          <label
+                            style={{
+                              display: "block",
+                              fontWeight: 600,
+                              fontSize: "0.78rem",
+                              marginBottom: 4,
+                              color: "#334155",
+                            }}
+                          >
+                            Front (ផ្នែកខាងមុខ)
+                          </label>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              try {
+                                const photo = await readCompressedPhoto(file);
+                                setIdCardFrontPhoto(photo);
+                              } catch {
+                                showStatus("មិនអាចអានរូបភាព ID card (Front) បានទេ", true);
+                              }
+                              e.target.value = "";
+                            }}
+                            style={{ fontSize: "0.78rem", width: "100%" }}
+                          />
+                          {idCardFrontPhoto && (
+                            <div style={{ marginTop: 6 }}>
+                              <img
+                                src={idCardFrontPhoto.dataUrl}
+                                alt="ID card front preview"
+                                style={{
+                                  width: "100%",
+                                  maxHeight: 110,
+                                  objectFit: "contain",
+                                  borderRadius: 6,
+                                  border: "1px solid #e2e8f0",
+                                  background: "#ffffff",
+                                }}
+                              />
+                              <div
+                                style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  marginTop: 4,
+                                  gap: 6,
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    fontSize: "0.72rem",
+                                    color: "#475569",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                  }}
+                                >
+                                  {idCardFrontPhoto.name}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ fontSize: "0.7rem", padding: "2px 7px" }}
+                                  onClick={() => setIdCardFrontPhoto(null)}
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Back */}
+                        <div
+                          style={{
+                            padding: 8,
+                            borderRadius: 6,
+                            background: "#f8fafc",
+                            border: "1px solid #e2e8f0",
+                          }}
+                        >
+                          <label
+                            style={{
+                              display: "block",
+                              fontWeight: 600,
+                              fontSize: "0.78rem",
+                              marginBottom: 4,
+                              color: "#334155",
+                            }}
+                          >
+                            Back (ផ្នែកខាងក្រោយ)
+                          </label>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              try {
+                                const photo = await readCompressedPhoto(file);
+                                setIdCardBackPhoto(photo);
+                              } catch {
+                                showStatus("មិនអាចអានរូបភាព ID card (Back) បានទេ", true);
+                              }
+                              e.target.value = "";
+                            }}
+                            style={{ fontSize: "0.78rem", width: "100%" }}
+                          />
+                          {idCardBackPhoto && (
+                            <div style={{ marginTop: 6 }}>
+                              <img
+                                src={idCardBackPhoto.dataUrl}
+                                alt="ID card back preview"
+                                style={{
+                                  width: "100%",
+                                  maxHeight: 110,
+                                  objectFit: "contain",
+                                  borderRadius: 6,
+                                  border: "1px solid #e2e8f0",
+                                  background: "#ffffff",
+                                }}
+                              />
+                              <div
+                                style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  marginTop: 4,
+                                  gap: 6,
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    fontSize: "0.72rem",
+                                    color: "#475569",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                  }}
+                                >
+                                  {idCardBackPhoto.name}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ fontSize: "0.7rem", padding: "2px 7px" }}
+                                  onClick={() => setIdCardBackPhoto(null)}
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Field 2: Transaction Emoney */}
+                      <div
+                        style={{
+                          background: "#ffffff",
+                          border: "1px dashed #94a3b8",
+                          borderRadius: 8,
+                          padding: 12,
+                        }}
+                      >
+                        <label
+                          style={{
+                            display: "block",
+                            fontWeight: 700,
+                            fontSize: "0.86rem",
+                            marginBottom: 8,
+                            color: "var(--text)",
+                          }}
+                        >
+                          Transaction Emoney
+                        </label>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            try {
+                              const photo = await readCompressedPhoto(file);
+                              setEmoneyPhoto(photo);
+                            } catch {
+                              showStatus("មិនអាចអានរូបភាព Transaction Emoney បានទេ", true);
+                            }
+                            e.target.value = "";
+                          }}
+                          style={{ fontSize: "0.8rem", width: "100%" }}
+                        />
+                        {emoneyPhoto && (
+                          <div style={{ marginTop: 8 }}>
+                            <img
+                              src={emoneyPhoto.dataUrl}
+                              alt="Transaction Emoney preview"
+                              style={{
+                                width: "100%",
+                                maxHeight: 150,
+                                objectFit: "contain",
+                                borderRadius: 6,
+                                border: "1px solid #e2e8f0",
+                                background: "#f8fafc",
+                              }}
+                            />
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                marginTop: 6,
+                                gap: 6,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  fontSize: "0.74rem",
+                                  color: "#475569",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {emoneyPhoto.name}
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ fontSize: "0.72rem", padding: "2px 8px" }}
+                                onClick={() => setEmoneyPhoto(null)}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Action Buttons */}
                 <div style={{ marginTop: 20, display: "flex", flexDirection: "column", gap: 12 }}>
                   <button
@@ -2277,7 +2672,34 @@ export default function ContractApp({ initialData }: { initialData: InitialData 
                             download={generatedFiles.zipName}
                             className="btn btn-primary btn-sm"
                           >
-                            Word ទាំង ២ (.zip)
+                            All Files (.zip)
+                          </a>
+                        )}
+                        {generatedFiles.depositReceiptUrl && (
+                          <a
+                            href={generatedFiles.depositReceiptUrl}
+                            download={generatedFiles.depositReceiptName}
+                            className="btn btn-secondary btn-sm"
+                          >
+                            Deposit Receipt (.pdf)
+                          </a>
+                        )}
+                        {generatedFiles.idCardPdfUrl && (
+                          <a
+                            href={generatedFiles.idCardPdfUrl}
+                            download={generatedFiles.idCardPdfName}
+                            className="btn btn-secondary btn-sm"
+                          >
+                            ID card (.pdf)
+                          </a>
+                        )}
+                        {generatedFiles.emoneyPdfUrl && (
+                          <a
+                            href={generatedFiles.emoneyPdfUrl}
+                            download={generatedFiles.emoneyPdfName}
+                            className="btn btn-secondary btn-sm"
+                          >
+                            Transaction Emoney (.pdf)
                           </a>
                         )}
                         {pdfZip && (

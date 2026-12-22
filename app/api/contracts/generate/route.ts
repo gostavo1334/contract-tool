@@ -4,6 +4,13 @@ import { supabase } from "@/lib/supabase";
 import { buildTemplateContext, renderDocxBuffer, convertDocxToPdf } from "@/lib/engine";
 import { ContractFormPayload, Branch } from "@/lib/shared";
 import { toLatinDigits } from "@/lib/khmer";
+import { toLatinAddress } from "@/lib/gazetteer";
+import {
+  generateDepositReceiptPdf,
+  generatePhotosPdf,
+  generateSinglePhotoPdf,
+  type UploadedPhotoPayload,
+} from "@/lib/deposit-receipt";
 import { getSessionUser, resolveUserBranch } from "@/lib/auth";
 import {
   getRawBranches,
@@ -23,7 +30,32 @@ export async function POST(req: NextRequest) {
     ]);
 
     const userBranch = session ? await resolveUserBranch(session) : null;
-    const payload: ContractFormPayload = body;
+    const idCardPhotos: UploadedPhotoPayload[] = [];
+    if (body.id_card_front_photo && typeof body.id_card_front_photo.dataUrl === "string") {
+      idCardPhotos.push(body.id_card_front_photo);
+    }
+    if (body.id_card_back_photo && typeof body.id_card_back_photo.dataUrl === "string") {
+      idCardPhotos.push(body.id_card_back_photo);
+    }
+    if (
+      idCardPhotos.length === 0 &&
+      body.id_card_photo &&
+      typeof body.id_card_photo.dataUrl === "string"
+    ) {
+      idCardPhotos.push(body.id_card_photo);
+    }
+    const emoneyPhoto: UploadedPhotoPayload | null =
+      body.emoney_account_photo && typeof body.emoney_account_photo.dataUrl === "string"
+        ? body.emoney_account_photo
+        : null;
+    const {
+      id_card_photo: _omitIdPhoto,
+      id_card_front_photo: _omitIdFront,
+      id_card_back_photo: _omitIdBack,
+      emoney_account_photo: _omitEmoneyPhoto,
+      ...cleanBody
+    } = body;
+    const payload: ContractFormPayload = cleanBody;
     if (userBranch) {
       payload.branch_code = userBranch;
     }
@@ -70,6 +102,50 @@ export async function POST(req: NextRequest) {
     const docxPath = docxFilenameKh;
     const pdfPath = pdfBufKh ? pdfFilenameKh : "";
 
+    // Generate Deposit Receipt PDF (for NEW Agent Contract) & uploaded photo PDFs (ID Card, eMoney Account)
+    let depositReceiptPdfBuf: Buffer | null = null;
+    let depositReceiptPdfFilename: string | null = null;
+    if (preparedKh.template_type === "NEW") {
+      const latinAddr = toLatinAddress({
+        house_no: payload.house_no,
+        street: payload.street,
+        village: payload.village,
+        commune: payload.commune,
+        district: payload.district,
+        province: payload.province,
+        address_full: preparedKh.address_full,
+      });
+      const acctParts = [
+        (preparedKh.context.bank_name || "").trim(),
+        toLatinDigits(payload.bank_account_no || "").trim(),
+      ].filter(Boolean);
+      depositReceiptPdfBuf = generateDepositReceiptPdf({
+        contractNo,
+        contractDate: preparedKh.date_info.ddmmyyyy,
+        agentName: preparedKh.context.agent_name_latin || preparedKh.context.agent_name_kh || "",
+        idNumber: toLatinDigits(payload.id_number || ""),
+        account: acctParts.join(" - "),
+        address: latinAddr || preparedKh.address_full || "",
+        fixedDeposit: preparedKh.fixed_deposit,
+        equipmentDeposit: preparedKh.eq_deposit_total,
+      });
+      depositReceiptPdfFilename = `Deposit_Receipt_${contractNo}_${latinSlug}.pdf`;
+    }
+
+    let idCardPdfBuf: Buffer | null = null;
+    let idCardPdfFilename: string | null = null;
+    if (idCardPhotos.length > 0) {
+      idCardPdfBuf = generatePhotosPdf(idCardPhotos);
+      idCardPdfFilename = `ID_Card_${contractNo}_${latinSlug}.pdf`;
+    }
+
+    let emoneyPdfBuf: Buffer | null = null;
+    let emoneyPdfFilename: string | null = null;
+    if (emoneyPhoto?.dataUrl) {
+      emoneyPdfBuf = generateSinglePhotoPdf(emoneyPhoto);
+      emoneyPdfFilename = `Transaction_Emoney_${contractNo}_${latinSlug}.pdf`;
+    }
+
     // Upload files to Supabase Storage in the background after sending the response
     after(async () => {
       try {
@@ -94,6 +170,30 @@ export async function POST(req: NextRequest) {
         if (pdfBufEn) {
           uploads.push(
             supabase.storage.from("contracts").upload(pdfFilenameEn, pdfBufEn, {
+              contentType: "application/pdf",
+              upsert: true,
+            })
+          );
+        }
+        if (depositReceiptPdfBuf && depositReceiptPdfFilename) {
+          uploads.push(
+            supabase.storage.from("contracts").upload(depositReceiptPdfFilename, depositReceiptPdfBuf, {
+              contentType: "application/pdf",
+              upsert: true,
+            })
+          );
+        }
+        if (idCardPdfBuf && idCardPdfFilename) {
+          uploads.push(
+            supabase.storage.from("contracts").upload(idCardPdfFilename, idCardPdfBuf, {
+              contentType: "application/pdf",
+              upsert: true,
+            })
+          );
+        }
+        if (emoneyPdfBuf && emoneyPdfFilename) {
+          uploads.push(
+            supabase.storage.from("contracts").upload(emoneyPdfFilename, emoneyPdfBuf, {
               contentType: "application/pdf",
               upsert: true,
             })
@@ -206,6 +306,11 @@ export async function POST(req: NextRequest) {
           pdfBufKh ? { label: "Contract (Khmer .pdf)", path: pdfFilenameKh } : null,
           { label: "Contract (English .docx)", path: docxFilenameEn },
           pdfBufEn ? { label: "Contract (English .pdf)", path: pdfFilenameEn } : null,
+          depositReceiptPdfFilename
+            ? { label: "Deposit Receipt (.pdf)", path: depositReceiptPdfFilename }
+            : null,
+          idCardPdfFilename ? { label: "ID Card (.pdf)", path: idCardPdfFilename } : null,
+          emoneyPdfFilename ? { label: "Transaction Emoney (.pdf)", path: emoneyPdfFilename } : null,
         ].filter(Boolean),
       },
       created_at: nowIso,
@@ -259,6 +364,15 @@ export async function POST(req: NextRequest) {
     const pdfBase64Kh = pdfBufKh ? `data:application/pdf;base64,${pdfBufKh.toString("base64")}` : null;
     const docxBase64En = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${docxBufEn.toString("base64")}`;
     const pdfBase64En = pdfBufEn ? `data:application/pdf;base64,${pdfBufEn.toString("base64")}` : null;
+    const depositReceiptPdfBase64 = depositReceiptPdfBuf
+      ? `data:application/pdf;base64,${depositReceiptPdfBuf.toString("base64")}`
+      : null;
+    const idCardPdfBase64 = idCardPdfBuf
+      ? `data:application/pdf;base64,${idCardPdfBuf.toString("base64")}`
+      : null;
+    const emoneyPdfBase64 = emoneyPdfBuf
+      ? `data:application/pdf;base64,${emoneyPdfBuf.toString("base64")}`
+      : null;
 
     // When the client builds the ZIP locally (`client_zip: true`), skip sending
     // ~33MB of duplicate base64 (`zip_base64`, `docx_base64`, `pdf_base64`).
@@ -267,6 +381,15 @@ export async function POST(req: NextRequest) {
       const zip = new PizZip();
       zip.file(docxFilenameKh, docxBufKh);
       zip.file(docxFilenameEn, docxBufEn);
+      if (depositReceiptPdfBuf && depositReceiptPdfFilename) {
+        zip.file(depositReceiptPdfFilename, depositReceiptPdfBuf);
+      }
+      if (idCardPdfBuf && idCardPdfFilename) {
+        zip.file(idCardPdfFilename, idCardPdfBuf);
+      }
+      if (emoneyPdfBuf && emoneyPdfFilename) {
+        zip.file(emoneyPdfFilename, emoneyPdfBuf);
+      }
       const zipBuf = zip.generate({ type: "nodebuffer", compression: "STORE" });
       zipBase64 = `data:application/zip;base64,${zipBuf.toString("base64")}`;
     }
@@ -284,6 +407,12 @@ export async function POST(req: NextRequest) {
       docx_filename_en: docxFilenameEn,
       pdf_base64_en: pdfBase64En,
       pdf_filename_en: pdfFilenameEn,
+      deposit_receipt_pdf_base64: depositReceiptPdfBase64,
+      deposit_receipt_pdf_filename: depositReceiptPdfFilename,
+      id_card_pdf_base64: idCardPdfBase64,
+      id_card_pdf_filename: idCardPdfFilename,
+      emoney_pdf_base64: emoneyPdfBase64,
+      emoney_pdf_filename: emoneyPdfFilename,
       zip_base64: zipBase64,
       zip_filename: zipFilename,
       // Keep compatibility keys only for legacy callers that don't set client_zip

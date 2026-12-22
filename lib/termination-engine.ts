@@ -793,7 +793,7 @@ export async function generateTerminationDocuments(
   let doc06Filename: string | undefined;
   if (selectedDocs.includes("doc06")) {
     doc06Buffer = renderSingleDocx("06_statement.docx", ctx06);
-    doc06Filename = `06_statement_STA_MEC_${branchShort}_${agentCode}_${cleanSlug}.docx`;
+    doc06Filename = `06_statement_STA_VTC_${branchShort}_${agentCode}_${cleanSlug}.docx`;
     zip.file(doc06Filename, doc06Buffer);
   }
 

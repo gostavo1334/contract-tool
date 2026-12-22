@@ -1076,7 +1076,7 @@ export default function WithdrawEquipmentForm({
                   Date: <strong>{branchProvinceEn}, Date {dateParts.day} Month {dateParts.month} Year {dateParts.year}</strong>
                 </span>
                 <span>
-                  Ref: <strong>STA-MEC-{branchShortCode}</strong>
+                  Ref: <strong>STA-VTC-{branchShortCode}</strong>
                 </span>
               </div>
             </div>
@@ -2026,7 +2026,7 @@ export default function WithdrawEquipmentForm({
                     Auto-linked from Doc 03
                   </span>
                 )}
-                <span className="badge badge-new">STA-MEC-{branchShortCode}</span>
+                <span className="badge badge-new">STA-VTC-{branchShortCode}</span>
               </div>
             </div>
 
@@ -2428,7 +2428,7 @@ export default function WithdrawEquipmentForm({
                     }
                   >
                     <span style={{ fontWeight: 600, color: "#059669" }}>
-                      Statement (STA-MEC-{branchShortCode})
+                      Statement (STA-VTC-{branchShortCode})
                     </span>
                     <span style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
                       Word (.docx) - Request to Terminate &amp; Refund
